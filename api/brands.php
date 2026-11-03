@@ -30,7 +30,7 @@ if ($method === 'GET' && !$id) {
     }
     if (!$hasAccess) json_err('Access denied', 403);
 
-    $brands = dbAll('SELECT b.id, b.slug, b.name, b.industry, b.platform, b.channels_config, b.integrations_json,
+    $brands = dbAll('SELECT b.id, b.slug, b.name, b.industry, b.platform, b.channels_config, b.integrations_json, b.logo,
         (SELECT COUNT(*) FROM pricing_products WHERE brand_id = b.id) AS product_count,
         (SELECT COUNT(*) FROM strategy_generations WHERE brand_id = b.id) AS generation_count
         FROM brands b ORDER BY b.name');
@@ -127,7 +127,22 @@ if ($method === 'PUT' && $id) {
         $finalIntegrations = json_encode($merged);
     }
     
-    dbRun('UPDATE brands SET name=?, industry=?, platform=?, channels_config=?, integrations_json=? WHERE slug=?', [$name, $industry, $platform, $channels_config, $finalIntegrations, $id]);
+    // Logo: omitted = keep, '' = remove, otherwise a data: URL of a small image.
+    $logo = bodyGet('logo', null);
+    $finalLogo = $brand['logo'] ?? null;
+    if ($logo !== null) {
+        if ($logo === '') {
+            $finalLogo = null;
+        } elseif (!is_string($logo) || !preg_match('#^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$#', $logo)) {
+            json_err('Logo must be a PNG, JPEG, WebP or GIF image');
+        } elseif (strlen($logo) > 300000) {
+            json_err('Logo is too large');
+        } else {
+            $finalLogo = $logo;
+        }
+    }
+
+    dbRun('UPDATE brands SET name=?, industry=?, platform=?, channels_config=?, integrations_json=?, logo=? WHERE slug=?', [$name, $industry, $platform, $channels_config, $finalIntegrations, $finalLogo, $id]);
     json_out(['ok' => true]);
 }
 

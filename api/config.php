@@ -111,6 +111,15 @@ function db(bool $forceReconnect = false): PDO {
             }
         } catch (Throwable $migrationErr) {}
 
+        // Brand logo as a small data: URL (the browser shrinks it to 128px before upload), so it
+        // needs no writable uploads folder on the host.
+        try {
+            $cols = $pdo->query("SHOW COLUMNS FROM `brands` LIKE 'logo'")->fetchAll();
+            if (empty($cols)) {
+                $pdo->exec("ALTER TABLE `brands` ADD COLUMN `logo` MEDIUMTEXT DEFAULT NULL");
+            }
+        } catch (Throwable $migrationErr) {}
+
         try {
             $cols = $pdo->query("SHOW COLUMNS FROM `budget_days` LIKE 'channels_json'")->fetchAll();
             if (empty($cols)) {

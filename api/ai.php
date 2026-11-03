@@ -49,7 +49,7 @@ function callClaude(string $apiKey, string $system, string $userMsg, int $maxTok
             'anthropic-version: 2023-06-01',
         ]),
         'content' => $payload,
-        'timeout' => 60,
+        'timeout' => 180,   // the monthly deck's full write-up can run past a minute
         'ignore_errors' => true,
     ]]);
     $raw = file_get_contents('https://api.anthropic.com/v1/messages', false, $ctx);
@@ -76,7 +76,7 @@ function callOpenAI(string $apiKey, string $system, string $userMsg, int $maxTok
             'Authorization: Bearer ' . $apiKey,
         ]),
         'content' => $payload,
-        'timeout' => 60,
+        'timeout' => 180,   // the monthly deck's full write-up can run past a minute
         'ignore_errors' => true,
     ]]);
     $raw = file_get_contents('https://api.openai.com/v1/chat/completions', false, $ctx);

@@ -1,23 +1,25 @@
 'use strict';
 
 // ─── NAV CONFIG ─────────────────────────────────────────────────────────────
+// icon is a Material Symbols name; app.html loads only the names listed here,
+// so add a new one to its icon_names list too.
 const NAV = [
   { group:'Workspace', items:[
-    { id:'dashboard', label:'Dashboard',         icon:'⬡', sub:'Overview & quick access' },
+    { id:'dashboard', label:'Dashboard',         icon:'grid_view', sub:'Overview & quick access' },
   ]},
   { group:'Tools', items:[
-    { id:'strategy',  label:'Strategy Builder',  icon:'🧠', sub:'AI-powered strategy docs' },
-    { id:'consultant',label:'AI Consultant',     icon:'👔', sub:'Next-Gen Brand Intelligence' },
-    { id:'poa',       label:'Media Buyer POA',   icon:'📋', sub:'Multi-brand POA & workspace' },
-    { id:'pricing',   label:'Pricing Calculator',icon:'💰', sub:'Margin & price analysis'  },
-    { id:'catalog',   label:'Price Catalog',     icon:'📋', sub:'Searchable price lookup'  },
-    { id:'budget',    label:'Budget Tracker',    icon:'📊', sub:'Monthly performance & ROAS'},
-    { id:'reports',   label:'Weekly Report Generator', icon:'📄', sub:'Weekly summaries' },
-    { id:'monthly_reports', label:'Monthly Report Generator', icon:'📊', sub:'Widescreen monthly summaries' },
+    { id:'strategy',  label:'Strategy Builder',  icon:'psychology', sub:'AI-powered strategy docs' },
+    { id:'consultant',label:'AI Consultant',     icon:'insights', sub:'Next-Gen Brand Intelligence' },
+    { id:'poa',       label:'Media Buyer POA',   icon:'assignment', sub:'Multi-brand POA & workspace' },
+    { id:'pricing',   label:'Pricing Calculator',icon:'calculate', sub:'Margin & price analysis'  },
+    { id:'catalog',   label:'Price Catalog',     icon:'sell', sub:'Searchable price lookup'  },
+    { id:'budget',    label:'Budget Tracker',    icon:'account_balance_wallet', sub:'Monthly performance & ROAS'},
+    { id:'reports',   label:'Weekly Reports',    icon:'description', sub:'Weekly summaries' },
+    { id:'monthly_reports', label:'Monthly Reports', icon:'calendar_month', sub:'Widescreen monthly summaries' },
   ]},
   { group:'Admin', adminOnly:true, items:[
-    { id:'admin',     label:'User Management',   icon:'👥', sub:'Users & permissions'      },
-    { id:'activity',  label:'Activity Logs',     icon:'📜', sub:'Team operations timeline' },
+    { id:'admin',     label:'User Management',   icon:'group', sub:'Users & permissions'      },
+    { id:'activity',  label:'Activity Logs',     icon:'history', sub:'Team operations timeline' },
   ]},
 ];
 
@@ -25,7 +27,7 @@ const TOOL_BG = {
   strategy:'var(--blueg)',
   pricing:'rgba(16,185,129,.1)',
   admin:'rgba(245,158,11,.1)',
-  budget:'rgba(43,78,255,.1)',
+  budget:'rgba(11,87,208,.1)',
 };
 
 const STRATEGY_STEPS = [
@@ -149,6 +151,24 @@ async function doLogout() {
   window.location.href = './';
 }
 
+// Account menu in the top bar. Closes on an outside click or Escape.
+function toggleUserMenu(e, force) {
+  if (e) e.stopPropagation();
+  const menu = document.getElementById('tb-user-menu');
+  const btn = document.getElementById('tb-user-btn');
+  if (!menu || !btn) return;
+  const open = typeof force === 'boolean' ? force : menu.hidden;
+  if (open && typeof CU !== 'undefined' && CU) {
+    document.getElementById('tb-menu-av').textContent = (CU.name || '?')[0].toUpperCase();
+    document.getElementById('tb-menu-name').textContent = CU.name || '';
+    document.getElementById('tb-menu-sub').textContent = [CU.email, CU.role].filter(Boolean).join(' · ');
+  }
+  menu.hidden = !open;
+  btn.setAttribute('aria-expanded', String(open));
+}
+document.addEventListener('click', e => { if (!e.target.closest('.tb-user-wrap')) toggleUserMenu(null, false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') toggleUserMenu(null, false); });
+
 // ─── NAVIGATION ──────────────────────────────────────────────────────────────
 function showPage(id) {
   if ((id === 'admin' || id === 'activity') && CU.role !== 'superadmin' && CU.role !== 'manager') {
@@ -207,10 +227,11 @@ function renderSidebar() {
       return pages.includes(i.id);
     });
     if (!items.length) return;
-    html += `<div class="sb-group-label">${g.group}</div>`;
+    // Groups are told apart by a dashed rule rather than a heading.
+    if (html) html += '<div class="sb-sep"></div>';
     items.forEach(i => {
-      html += `<div class="sb-item${curPage===i.id?' active':''}" data-page="${i.id}" onclick="showPage('${i.id}')">
-        <div class="sb-item-icon">${i.icon}</div>
+      html += `<div class="sb-item${curPage===i.id?' active':''}" data-page="${i.id}" onclick="showPage('${i.id}')" title="${i.sub}">
+        <div class="sb-item-icon"><span class="msi">${i.icon}</span></div>
         <div class="sb-item-text"><div class="sb-item-label">${i.label}</div><div class="sb-item-sub">${i.sub}</div></div>
       </div>`;
     });
@@ -221,11 +242,19 @@ function renderSidebar() {
 function updateTopbarRight() {
   const el = document.getElementById('tb-right');
   if (curPage === 'strategy' && activeBrand && CU.role !== 'user') {
-    el.innerHTML = `<button class="btn amr" onclick="bgtOpenHistory()">📜 History</button>
+    el.innerHTML = `<button class="btn amr" onclick="bgtOpenHistory()">History</button>
                     <button class="btn amr" onclick="genPPTX()">✦ Generate PPTX</button>`;
   } else {
     el.innerHTML = '';
   }
+}
+
+// A brand's logo, or its initial on a tinted square when it has none. Returns the outer element.
+function brandAvatarHtml(b, extraClass = '') {
+  const cls = `brand-av${extraClass ? ' ' + extraClass : ''}`;
+  if (b && b.logo) return `<span class="${cls} has-logo"><img src="${b.logo}" alt=""></span>`;
+  const initial = b && b.name ? b.name.trim().charAt(0).toUpperCase() : '';
+  return `<span class="${cls}">${initial ? escapeHtml(initial) : '<span class="msi">storefront</span>'}</span>`;
 }
 
 function updateBrandUI() {
@@ -233,14 +262,16 @@ function updateBrandUI() {
   const dot  = document.getElementById('sb-dot');
   const nm   = document.getElementById('sb-brand-name');
   const em   = document.getElementById('sb-brand-empty');
+  const logo = document.getElementById('sb-brand-logo');
   if (activeBrand) {
-    chip.textContent = '🏷 ' + activeBrand.name; chip.style.display = 'inline-flex';
+    chip.innerHTML = brandAvatarHtml(activeBrand) + `<span>${escapeHtml(activeBrand.name)}</span>`; chip.style.display = 'inline-flex';
     dot.classList.add('active');
     nm.textContent = activeBrand.name; nm.style.display = ''; em.style.display = 'none';
   } else {
     chip.style.display = 'none'; dot.classList.remove('active');
     nm.style.display = 'none'; em.style.display = '';
   }
+  if (logo) logo.outerHTML = brandAvatarHtml(activeBrand).replace('class="brand-av', 'id="sb-brand-logo" class="brand-av sb-brand-logo');
   updateTopbarRight();
 }
 
@@ -252,7 +283,7 @@ function openBrandPicker() {
       <div onclick="selectBrand('${b.id}')" style="display:flex;align-items:center;gap:12px;padding:12px 14px;
         border:1px solid ${activeBrand?.id===b.id?'var(--blue)':'var(--border)'};border-radius:10px;cursor:pointer;
         background:${activeBrand?.id===b.id?'var(--blueg)':'var(--surface,#fff)'};transition:all .15s">
-        <div style="width:36px;height:36px;border-radius:9px;background:var(--blueg);display:flex;align-items:center;justify-content:center;font-size:16px">🏷</div>
+        ${brandAvatarHtml(b, 'lg')}
         <div style="flex:1">
           <div style="font-weight:700;color:var(--dark)">${b.name}</div>
           <div style="font-size:11px;color:var(--mid);margin-top:2px">${b.industry||'—'} · ${b.product_count||0} products</div>
@@ -329,7 +360,7 @@ async function renderDashboard() {
     qaHtml += `<button class="quick-action-btn" onclick="showPage('budget'); bgtOpenNewBrand()">+ New Brand</button>`;
   }
   if (CU.role === 'superadmin') {
-    qaHtml += `<button class="quick-action-btn" onclick="showPage('admin')">👥 Add User</button>`;
+    qaHtml += `<button class="quick-action-btn" onclick="showPage('admin')">Add User</button>`;
   }
   qaEl.innerHTML = qaHtml;
 
@@ -401,6 +432,7 @@ function renderBrandPerfCards(brands) {
 
   el.innerHTML = brands.map(b => {
     const s = b.summary || {};
+    const av = brandAvatarHtml(allBrands.find(x => x.id === b.brand.id) || b.brand, 'lg');
     const pct = s.targetPct || 0;
     const isGood = pct >= 80;
     const isWarn = pct >= 50 && pct < 80;
@@ -420,18 +452,18 @@ function renderBrandPerfCards(brands) {
       return `
         <div class="brand-perf-card ${cardStatusClass}">
           <div class="bp-hd">
-            <div>
+            <div class="bp-id">${av}<div>
               <div class="bp-name">${b.brand.name}</div>
               <div class="bp-meta">${b.month ? b.month.label : 'Active Month'}</div>
-            </div>
+            </div></div>
             <div class="bp-pct ${statusClass}">${pct.toFixed(0)}%</div>
           </div>
           <div class="bp-bar-bg" style="margin-bottom:12px">
             <div class="bp-bar-fill ${statusClass}" style="width:0%" data-width="${Math.min(100, pct)}%"></div>
           </div>
           <div class="bp-shortcuts" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-            <button class="bp-btn primary" onclick="selectBrand('${b.brand.id}'); showPage('budget'); ${b.month ? `bgtOpenMonth('${b.brand.id}','${b.month.id}')` : ''}" style="background:var(--blue);color:#fff;border-color:var(--blue);font-weight:700">📝 Enter Budget</button>
-            <button class="bp-btn" onclick="selectBrand('${b.brand.id}'); showPage('catalog');">🔍 Price Catalog</button>
+            <button class="bp-btn primary" onclick="selectBrand('${b.brand.id}'); showPage('budget'); ${b.month ? `bgtOpenMonth('${b.brand.id}','${b.month.id}')` : ''}" style="background:var(--blue);color:#fff;border-color:var(--blue);font-weight:700">Enter Budget</button>
+            <button class="bp-btn" onclick="selectBrand('${b.brand.id}'); showPage('catalog');">Price Catalog</button>
           </div>
         </div>
       `;
@@ -444,10 +476,10 @@ function renderBrandPerfCards(brands) {
           ? '<div class="bp-status-tag done">Strategy: Active</div>' 
           : '<div class="bp-status-tag todo">Strategy: Needed</div>'}
         <div class="bp-hd">
-          <div>
+          <div class="bp-id">${av}<div>
             <div class="bp-name">${b.brand.name}</div>
             <div class="bp-meta">${b.month ? b.month.label : 'No month active'}</div>
-          </div>
+          </div></div>
           <div class="bp-pct ${statusClass}">${pct.toFixed(1)}%</div>
         </div>
         <div class="bp-bar-bg">
@@ -459,12 +491,12 @@ function renderBrandPerfCards(brands) {
           <div>Budget Left: <span class="bp-stat-v">₹${fmt(budgetLeft)}</span></div>
           <div>ROAS: <span class="bp-stat-v">${s.totalROAS || '—'}</span></div>
           <div>Pacing: ${pacingStr}</div>
-          ${flagsCount > 0 ? `<div style="grid-column:1/-1; color:var(--amber);font-weight:700; margin-top:4px">⚠ ${flagsCount} Alert${flagsCount>1?'s':''}</div>` : ''}
+          ${flagsCount > 0 ? `<div style="grid-column:1/-1; color:var(--amber);font-weight:700; margin-top:4px">${flagsCount} Alert${flagsCount>1?'s':''}</div>` : ''}
         </div>
         ` : '<div class="bp-stats" style="display:block;text-align:center;padding:12px 0">Waiting for budget setup</div>'}
         
         <div class="bp-shortcuts">
-          <button class="bp-btn primary" onclick="selectBrand('${b.brand.id}'); showPage('budget'); ${b.month ? `bgtOpenMonth('${b.brand.id}','${b.month.id}')` : ''}" style="width:100%;background:var(--blue);color:#fff;border-color:var(--blue);font-weight:700">🔍 Open Brand Month</button>
+          <button class="bp-btn primary" onclick="selectBrand('${b.brand.id}'); showPage('budget'); ${b.month ? `bgtOpenMonth('${b.brand.id}','${b.month.id}')` : ''}" style="width:100%;background:var(--blue);color:#fff;border-color:var(--blue);font-weight:700">Open Brand Month</button>
         </div>
       </div>
     `;
@@ -517,13 +549,12 @@ function renderActivityFeed(logs) {
 
   el.innerHTML = logs.map(l => {
     const act = l.action;
-    let icon = '📝';
     let cls = 'update';
-    if (act.includes('LOGIN')) { icon = '🔑'; cls = 'login'; }
-    if (act.includes('CREATE')) { icon = '✨'; cls = 'create'; }
-    if (act.includes('UPDATE')) { icon = '✏️'; cls = 'update'; }
-    if (act.includes('DELETE')) { icon = '🗑️'; cls = 'delete'; }
-    if (act.includes('GENERATE')) { icon = '🧠'; cls = 'generate'; }
+    if (act.includes('LOGIN')) { cls = 'login'; }
+    if (act.includes('CREATE')) { cls = 'create'; }
+    if (act.includes('UPDATE')) { cls = 'update'; }
+    if (act.includes('DELETE')) { cls = 'delete'; }
+    if (act.includes('GENERATE')) { cls = 'generate'; }
     
     const d = new Date(l.created_at + 'Z');
     const now = new Date();
@@ -534,7 +565,6 @@ function renderActivityFeed(logs) {
 
     return `
       <div class="activity-timeline-card ${cls}" style="display:flex;gap:12px;padding:12px 14px;background:#ffffff;border:1px solid var(--border);border-radius:10px;margin-bottom:8px;box-shadow:var(--sh)">
-        <div style="font-size:16px;display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:rgba(0,0,0,0.02)">${icon}</div>
         <div style="flex:1">
           <div style="display:flex;justify-content:space-between;align-items:flex-start">
             <span style="font-weight:700;font-size:12px;color:var(--dark)">${l.user_name}</span>
@@ -592,7 +622,7 @@ async function runBrandScrape() {
     // Save draft form immediately to MySQL
     await api(`/api/strategy/${activeBrand.slug}/form`, 'PUT', stratForm);
     
-    alert('🎉 Success! Dynamic crawler parsed website, social links, and custom documents successfully.\n\nNiches, USPs, Tone, Personas, Special Days, Campaigns, and suggested budgets have been populated. Please review.');
+    alert('Success! Dynamic crawler parsed website, social links, and custom documents successfully.\n\nNiches, USPs, Tone, Personas, Special Days, Campaigns, and suggested budgets have been populated. Please review.');
     
     recalculateDoneSteps();
     renderPhaseStrip();
@@ -682,7 +712,7 @@ function recalculateDoneSteps() {
 async function initStrategyPage() {
   if (!activeBrand) {
     document.getElementById('phase-strip').innerHTML = '';
-    document.getElementById('strat-steps').innerHTML = `<div class="empty"><div class="empty-icon">🧠</div><div class="empty-title">No brand selected</div><div class="empty-sub">Select a brand from the sidebar</div></div>`;
+    document.getElementById('strat-steps').innerHTML = `<div class="empty"><div class="empty-title">No brand selected</div><div class="empty-sub">Select a brand from the sidebar</div></div>`;
     document.getElementById('strat-content').innerHTML = '';
     return;
   }
@@ -730,7 +760,7 @@ async function initStrategyPage() {
 
   } catch (err) {
     console.error('Error loading brand strategy data:', err);
-    document.getElementById('strat-content').innerHTML = `<div style="padding:40px;color:var(--red);text-align:center">⚠ Failed to load strategy details. Please refresh.</div>`;
+    document.getElementById('strat-content').innerHTML = `<div style="padding:40px;color:var(--red);text-align:center">Failed to load strategy details. Please refresh.</div>`;
   }
 }
 
@@ -820,8 +850,8 @@ function renderStrategyStep() {
 
   switch (stratStep) {
     case 0: html += `
-      <div class="mem-notice">💾 Brand identity saved to memory — reused every month and across AI generation</div>
-      <div class="card" style="border: 2px solid rgba(43,78,255,0.2); box-shadow: var(--sh)">
+      <div class="mem-notice">Brand identity saved to memory — reused every month and across AI generation</div>
+      <div class="card" style="border: 2px solid rgba(11,87,208,0.2); box-shadow: var(--sh)">
         <div class="card-title" style="color:var(--blue);font-size:14px"><div class="ct-num" style="background:var(--blue)">✦</div>AI Brand Knowledge & Scraper Hub</div>
         <p style="font-size:12px;color:var(--mid);margin-bottom:14px">Connect your brand channels and feed the AI custom documents. The system will crawl the inputs and auto-fill your strategy draft immediately.</p>
         
@@ -894,12 +924,12 @@ function renderStrategyStep() {
       });
       
       html += `<div style="display:flex;justify-content:flex-end;margin-top:14px">
-        <button type="button" class="btn sm" onclick="addCustomChannel()" style="border-radius:6px;font-size:11px"><span style="margin-right:2px">➕</span> Add Custom Channel</button>
+        <button type="button" class="btn sm" onclick="addCustomChannel()" style="border-radius:6px;font-size:11px">Add Custom Channel</button>
       </div></div>`;
     } break;
 
     case 3: html += `<div class="card"><div class="card-title"><div class="ct-num">1</div>Brand USPs <span class="card-note">Saved to memory</span></div>
-      <div class="mem-notice">💾 USPs are referenced in AI-generated content pillars and sales angles</div>
+      <div class="mem-notice">USPs are referenced in AI-generated content pillars and sales angles</div>
       ${[1,2,3,4,5].map(i => `<div style="display:grid;grid-template-columns:24px 1fr 1fr;gap:10px;margin-bottom:10px;align-items:end">
         <div style="font-size:12px;font-weight:700;color:var(--mid);padding-top:20px">${i}</div>
         ${F('USP Headline',`usp_head_${i}`,'e.g. ISO 9001 Certified Manufacturing')}
@@ -914,7 +944,7 @@ function renderStrategyStep() {
       </div>`; break;
 
     case 6: html += `<div class="card"><div class="card-title"><div class="ct-num">1</div>Buyer Personas <span class="card-note">Saved to memory</span></div>
-      <div class="mem-notice">💾 Personas are used in AI content pillar and sales angle generation</div>
+      <div class="mem-notice">Personas are used in AI content pillar and sales angle generation</div>
       ${['A','B','C'].map((p, i) => `<div style="border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:10px">
         <div style="font-size:11px;font-weight:700;color:var(--mid);margin-bottom:8px;text-transform:uppercase;letter-spacing:.06em">Persona ${p}</div>
         <div class="g3">${F('Name / Label',`pname${i}`,'e.g. Gym Bro')}${F('Age Range',`page${i}`,'e.g. 22–30')}${F('Monthly Income',`pincome${i}`,'e.g. ₹40K–80K')}</div>
@@ -964,7 +994,7 @@ function renderStrategyStep() {
         <div style="margin-top:14px">
           ${canGen
             ? `<button class="btn amr" onclick="runAI('${st.id}')">✦ Generate ${st.label}</button>`
-            : `<div style="font-size:12px;color:var(--mid)">⚠ Fill Brand Name in Step 1 to unlock generation</div>`}
+            : `<div style="font-size:12px;color:var(--mid)">Fill Brand Name in Step 1 to unlock generation</div>`}
         </div>
         <div id="ai-output-${st.id}" style="margin-top:14px">${outputHtml}</div>
       </div>`;
@@ -1038,7 +1068,7 @@ async function runAI(type) {
     renderStratSteps();
     deferStratSave();
   } catch (err) {
-    el.innerHTML = `<div style="color:var(--red);font-size:12px">⚠ ${err.message}</div>`;
+    el.innerHTML = `<div style="color:var(--red);font-size:12px">${err.message}</div>`;
   }
 }
 
@@ -2061,7 +2091,7 @@ async function genPPTX() {
 
   } catch (err) {
     console.error(err);
-    document.getElementById('gen-error').textContent = '⚠ ' + err.message;
+    document.getElementById('gen-error').textContent = '' + err.message;
     document.getElementById('gen-error').style.display = '';
     document.getElementById('gen-status').textContent = 'Generation Failed';
   }
@@ -2181,12 +2211,12 @@ function getGlobals() {
 function renderPricingBrands() {
   const grid = document.getElementById('brand-grid');
   if (!allBrands.length) {
-    grid.innerHTML = '<div class="empty"><div class="empty-icon">🏷</div><div class="empty-title">No brands available</div><div class="empty-sub">Ask your admin to create or assign brands</div></div>';
+    grid.innerHTML = '<div class="empty"><div class="empty-title">No brands available</div><div class="empty-sub">Ask your admin to create or assign brands</div></div>';
     return;
   }
   grid.innerHTML = allBrands.map(b => `
     <div class="brand-card" onclick="openBrandCalc('${b.id}')">
-      <div class="bc-icon">🏷</div>
+      <div style="margin-bottom:12px">${brandAvatarHtml(b, 'lg')}</div>
       <div class="bc-name">${b.name}</div>
       <div class="bc-meta">${b.industry || '—'}</div>
       <div class="bc-stats">
@@ -2376,7 +2406,7 @@ function renderAll() {
         <td>${sellingInput}</td>
         <td>${compInput}</td>
         ${canEdit ? `<td>
-          <button class="btn sm" onclick="openVariantHistory('${activeBrand.id}','${p.id}','${v.id}','${v.name}')" style="padding:4px 6px;font-size:11px;margin-right:2px;background:none;border:1px solid var(--border)" title="History">🕒</button>
+          <button class="btn sm" onclick="openVariantHistory('${activeBrand.id}','${p.id}','${v.id}','${v.name}')" style="padding:4px 6px;font-size:11px;margin-right:2px;background:none;border:1px solid var(--border)" title="History"><span class="msi" style="font-size:16px">history</span></button>
           <button class="btn sm danger" onclick="removeVariant('${p.id}','${v.id}')">✕</button>
         </td>` : ''}
       </tr>`;
@@ -2660,7 +2690,7 @@ async function executePricingSave(chip) {
   } catch (err) {
     console.error('Pricing save failed:', err);
     if (chip) {
-      chip.textContent = '⚠️ Offline (Saved Locally)';
+      chip.textContent = 'Offline (Saved Locally)';
       chip.className = 'chip warn';
     }
     return false;
@@ -2718,7 +2748,7 @@ function showToast(message, type = 'success') {
   }
   const toast = document.createElement('div');
   const bgColor = type === 'success' ? 'linear-gradient(135deg, #10b981, #059669)' : type === 'error' ? 'linear-gradient(135deg, #ef4444, #dc2626)' : 'linear-gradient(135deg, #f59e0b, #d97706)';
-  const icon = type === 'success' ? '✓' : type === 'error' ? '✕' : 'ℹ';
+  const icon = type === 'success' ? '✓' : type === 'error' ? '✕' : 'i';
   toast.style.cssText = `pointer-events:auto;display:flex;align-items:center;gap:10px;padding:12px 20px;border-radius:10px;background:${bgColor};color:#fff;font-size:13px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,0.15);transform:translateX(120%);transition:transform 0.35s cubic-bezier(0.4,0,0.2,1),opacity 0.35s;font-family:var(--ff),sans-serif;max-width:380px`;
   toast.innerHTML = `<span style="font-size:16px;line-height:1">${icon}</span><span>${message}</span>`;
   container.appendChild(toast);
@@ -2791,19 +2821,84 @@ async function renderAdminBrands() {
   tbody.innerHTML = brands.map(b => {
     const channels = (() => { try { return JSON.parse(b.channels_config || '[]').join(', '); } catch(e) { return '—'; } })();
     return `<tr>
-      <td><div style="font-weight:700;color:var(--dark)">${b.name}</div><div style="font-size:10px;color:var(--mid);font-family:var(--fm)">${b.slug}</div></td>
+      <td>
+        <div style="display:flex;align-items:center;gap:12px">
+          <div class="logo-edit">
+            <button type="button" class="logo-edit-btn" onclick="pickBrandLogo('${b.slug}')" title="${b.logo ? 'Change logo' : 'Add logo'}" aria-label="${b.logo ? 'Change logo' : 'Add logo'}">
+              ${brandAvatarHtml(b, 'lg')}<span class="logo-edit-ov"><span class="msi">photo_camera</span></span>
+            </button>
+            ${b.logo ? `<button type="button" class="logo-edit-x" onclick="removeBrandLogo('${b.slug}')" title="Remove logo" aria-label="Remove logo"><span class="msi">close</span></button>` : ''}
+          </div>
+          <div><div style="font-weight:700;color:var(--dark)">${b.name}</div><div style="font-size:10px;color:var(--mid);font-family:var(--fm)">${b.slug}</div></div>
+        </div>
+      </td>
       <td>${b.industry || '—'}</td>
       <td>${b.platform || '—'}</td>
       <td style="font-family:var(--fm);font-weight:600">${b.product_count || 0}</td>
       <td style="font-size:11px;color:var(--mid)">${channels}</td>
       <td>
-        <div style="display:flex;gap:6px">
-          <button class="btn sm secondary" onclick="editBrandIntegrations('${b.slug}')">⚙ Integrations</button>
-          <button class="btn sm danger" onclick="deleteBrand('${b.slug}','${b.name.replace(/'/g,"\\'")}')">🗑 Delete</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn sm secondary" onclick="editBrandIntegrations('${b.slug}')">Integrations</button>
+          <button class="btn sm danger" onclick="deleteBrand('${b.slug}','${b.name.replace(/'/g,"\\'")}')">Delete</button>
         </div>
       </td>
     </tr>`;
   }).join('');
+}
+
+// ─── BRAND LOGOS ─────────────────────────────────────────────────────────────
+// The image is shrunk to fit 128×128 in the browser and stored on the brand as a data: URL,
+// so a logo stays a few KB however large the file picked was.
+function pickBrandLogo(slug) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml';
+  input.onchange = async () => {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    try {
+      await saveBrandLogo(slug, await shrinkImageToDataUrl(file, 128));
+      showToast('Logo updated', 'success');
+    } catch (e) {
+      alert('Could not use that image: ' + e.message);
+    }
+  };
+  input.click();
+}
+
+async function removeBrandLogo(slug) {
+  if (!confirm('Remove this brand’s logo?')) return;
+  await saveBrandLogo(slug, '');
+  showToast('Logo removed', 'success');
+}
+
+function shrinkImageToDataUrl(file, max) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, max / Math.max(img.naturalWidth || max, img.naturalHeight || max));
+      const w = Math.max(1, Math.round((img.naturalWidth || max) * scale));
+      const h = Math.max(1, Math.round((img.naturalHeight || max) * scale));
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      c.getContext('2d').drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/png'));   // PNG keeps transparent backgrounds
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('the file is not a readable image')); };
+    img.src = url;
+  });
+}
+
+async function saveBrandLogo(slug, logo) {
+  await api('/api/brands/' + slug, 'PUT', { logo });
+  const brands = await api('/api/brands');
+  if (brands) allBrands = brands;
+  if (activeBrand) activeBrand = allBrands.find(b => b.id === activeBrand.id) || activeBrand;
+  updateBrandUI();
+  renderAdminBrands();
+  renderDashboard();   // its brand cards show the logo too, even while another page is open
 }
 
 // ─── ADMIN ───────────────────────────────────────────────────────────────────
@@ -2828,7 +2923,7 @@ async function renderAdmin() {
       <td style="font-size:11px;color:var(--mid)">${u.brands || '—'}</td>
       <td>
         <div style="display:flex;gap:4px">
-          <button class="btn icon sm" onclick="openEditUser('${u.id}')" title="Edit">✎</button>
+          <button class="btn icon sm" onclick="openEditUser('${u.id}')" title="Edit"><span class="msi" style="font-size:16px">edit</span></button>
           <button class="btn icon sm" onclick="deleteUser('${u.id}')" title="Delete" style="color:var(--red)">✕</button>
         </div>
       </td>
@@ -3045,7 +3140,7 @@ function togglePasswordVisibility(inputId, btn) {
   if (!inp) return;
   const isPwd = inp.type === 'password';
   inp.type = isPwd ? 'text' : 'password';
-  btn.textContent = isPwd ? '🙈' : '👁️';
+  btn.innerHTML = `<span class="msi" style="font-size:18px">${isPwd ? 'visibility_off' : 'visibility'}</span>`;
 }
 
 let settingsTimer = null;
@@ -3166,12 +3261,12 @@ let bgtState = {
 
 const CH_LABELS = { meta:'META', google:'Google', mp:'Marketplace', ret:'Retention' };
 const BGT_CATEGORY_LABELS = {
-  overview: '📊 Overview',
-  push: '📣 Push (Meta)',
-  pull: '🎯 Pull (Google)',
-  retention: '💌 Retention (WhatsApp/Mail)',
-  marketplace: '🛒 Push Marketplace',
-  social: '📱 Social'
+  overview: 'Overview',
+  push: 'Push (Meta)',
+  pull: 'Pull (Google)',
+  retention: 'Retention (WhatsApp/Mail)',
+  marketplace: 'Push Marketplace',
+  social: 'Social'
 };
 
 // ── Nav entry ────────────────────────────────────────────────
@@ -3339,7 +3434,7 @@ function renderBgtFlags(data) {
       <div class="bgt-flag-card" style="display:flex; align-items:center; justify-content:space-between; background:#fff; padding:12px 18px; border-radius:10px; border-left:4px solid ${borderColor}; box-shadow:var(--sh); margin-bottom:8px; background-color:${bg}">
         <div style="display:flex; align-items:center; gap:14px; flex:1">
           <span style="font-size: 18px; display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px; border-radius:50%; background:${isErr?'rgba(239,68,68,0.08)':'rgba(245,158,11,0.08)'}">
-            ${isErr ? '🚨' : '⚠️'}
+            ${isErr ? '' : ''}
           </span>
           <div style="flex:1">
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
@@ -3347,9 +3442,9 @@ function renderBgtFlags(data) {
               <span class="pill" style="font-size:9px; font-weight:800; padding:1px 5px; background:${badgeBg}; color:#fff; border-radius:4px">${textBadge}</span>
             </div>
             <div style="color:var(--mid); font-size:10.5px; margin-top:3px; display:flex; align-items:center; gap:6px">
-              <span>📅 ${f.dateStr}</span>
+              <span>${f.dateStr}</span>
               <span style="color:var(--border)">|</span>
-              <span>🏷️ Channel: <strong>${f.channel ? f.channel.toUpperCase() : 'General'}</strong></span>
+              <span>Channel: <strong>${f.channel ? f.channel.toUpperCase() : 'General'}</strong></span>
             </div>
           </div>
         </div>
@@ -3359,7 +3454,7 @@ function renderBgtFlags(data) {
 
   panel.innerHTML = `
     <div style="margin-bottom: 12px; display:flex; justify-content:space-between; align-items:center">
-      <div style="font-size:11px; font-weight:800; text-transform:uppercase; color:var(--mid); letter-spacing:0.06em">🚨 Performance Alerts Hub (${allFlags.length} active anomalies)</div>
+      <div style="font-size:11px; font-weight:800; text-transform:uppercase; color:var(--mid); letter-spacing:0.06em">Performance Alerts Hub (${allFlags.length} active anomalies)</div>
       <button class="btn sm link" onclick="document.getElementById('bgt-flags-panel').style.display='none'" style="font-size:10px; color:var(--mid); padding:0">Dismiss Panel</button>
     </div>
     <div style="max-height: 250px; overflow-y:auto; padding-right:4px">
@@ -3405,13 +3500,13 @@ function renderBgtSummary(data) {
     if (spendVal > 0) {
       score = roasVal / roasTarget;
       if (score >= 1.0) {
-        rankText = `Leader 🏆 (${roasVal.toFixed(1)}x ROAS)`;
+        rankText = `Leader (${roasVal.toFixed(1)}x ROAS)`;
         statusColor = 'var(--green)';
       } else if (score >= 0.85) {
-        rankText = `On Track 🟢 (${roasVal.toFixed(1)}x ROAS)`;
+        rankText = `On Track (${roasVal.toFixed(1)}x ROAS)`;
         statusColor = 'var(--blue)';
       } else {
-        rankText = `Lagging ⚠️ (${roasVal.toFixed(1)}x ROAS)`;
+        rankText = `Lagging (${roasVal.toFixed(1)}x ROAS)`;
         statusColor = 'var(--amber)';
       }
     } else if (targetVal > 0 && salesVal > 0) {
@@ -3437,8 +3532,7 @@ function renderBgtSummary(data) {
   // Take top 3 channels for a clean leaderboard view
   const leaderboardHtml = channelRanking.length > 0
     ? channelRanking.slice(0, 3).map((item, idx) => {
-        const medals = ['🥇', '🥈', '🥉'];
-        const medal = medals[idx] || '•';
+        const medal = `#${idx + 1}`;
         return `
           <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; padding:4px 0; border-bottom:1px dashed var(--border)">
             <div style="display:flex; align-items:center; gap:6px">
@@ -3468,19 +3562,19 @@ function renderBgtSummary(data) {
     const spendPct = cs.budget > 0 ? (spendVal / cs.budget) * 100 : 0;
     
     // Pacing Diagnostic Alerts
-    let paceStatus = '🟢 Healthy Pacing';
+    let paceStatus = 'Healthy Pacing';
     let statusClass = 'good';
     let borderL = 'var(--green)';
     
     const expectedSpend = (cs.budget / totalDays) * daysEntered;
     if (spendVal > expectedSpend * 1.2) {
       const overPct = Math.round((spendVal / expectedSpend - 1) * 100);
-      paceStatus = `🚨 Over-spending (+${overPct}%)`;
+      paceStatus = `Over-spending (+${overPct}%)`;
       statusClass = 'bad';
       borderL = 'var(--red)';
     } else if (spendVal < expectedSpend * 0.7 && expectedSpend > 100) {
       const underPct = Math.round((1 - spendVal / expectedSpend) * 100);
-      paceStatus = `🟡 Under-spending (-${underPct}%)`;
+      paceStatus = `Under-spending (-${underPct}%)`;
       statusClass = 'warn';
       borderL = 'var(--amber)';
     }
@@ -3493,7 +3587,7 @@ function renderBgtSummary(data) {
         roasText = `Lagging (-${Math.round((1 - cs.roas/cs.roasTarget)*100)}%)`;
         roasClass = 'bad';
         if (statusClass === 'good') {
-          paceStatus = '🔴 ROAS Alert';
+          paceStatus = 'ROAS Alert';
           statusClass = 'bad';
           borderL = 'var(--red)';
         }
@@ -3587,14 +3681,14 @@ function renderBgtSummary(data) {
 
     <!-- Card 3: Performance Leaderboard -->
     <div class="cmd-stat-card" style="grid-column: span 4; display:flex; flex-direction:column; gap:8px; background: #fff; padding:18px; border-radius:12px; box-shadow: var(--sh)">
-      <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--mid);letter-spacing:0.04em">🏆 Channel Performance Index</div>
+      <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--mid);letter-spacing:0.04em">Channel Performance Index</div>
       <div style="display:flex; flex-direction:column; gap:4px">
         ${leaderboardHtml}
       </div>
     </div>
 
     <div style="grid-column: span 12; font-size:11px; font-weight:800; text-transform:uppercase; color:var(--mid); letter-spacing:0.06em; margin: 8px 0 2px 0; display:flex; align-items:center; gap:8px">
-      <span>🛒 ${categoryHeadline} Burn & Performance Velocity</span>
+      <span>${categoryHeadline} Burn & Performance Velocity</span>
       <span style="width:6px; height:6px; border-radius:50%; background:var(--border)"></span>
       <span style="text-transform:none; font-weight:400; color:var(--mid)">Filtered View</span>
     </div>
@@ -3646,7 +3740,7 @@ function renderBgtTable(data) {
     th += '<th>Followers</th><th>Posts</th>';
   } else {
     for (const [ch, name] of Object.entries(categoryChannels)) {
-      th += `<th style="background:rgba(43,78,255,0.02)">${name} Exp. Sales</th><th style="background:rgba(43,78,255,0.02)">${name} Sales</th>`;
+      th += `<th style="background:rgba(11,87,208,0.02)">${name} Exp. Sales</th><th style="background:rgba(11,87,208,0.02)">${name} Sales</th>`;
       th += `<th>${name} Exp. Spend</th><th>${name} Spend</th><th style="font-weight:700">ROAS</th>`;
     }
   }
@@ -3779,8 +3873,8 @@ function renderBgtChart(data) {
 
     maxV = Math.max(100, ...ptsSalesExp, ...ptsSalesReal.filter(v => v !== null), ...ptsSpendExp, ...ptsSpendReal.filter(v => v !== null)) * 1.15;
 
-    linesToDraw.push({ label: 'Expected Revenue Pace', color: '#6366f1', dashed: true, pts: ptsSalesExp });
-    linesToDraw.push({ label: 'Actual Revenue Achieved', color: '#2B4EFF', dashed: false, pts: ptsSalesReal });
+    linesToDraw.push({ label: 'Expected Revenue Pace', color: '#7CACF8', dashed: true, pts: ptsSalesExp });
+    linesToDraw.push({ label: 'Actual Revenue Achieved', color: '#0B57D0', dashed: false, pts: ptsSalesReal });
     linesToDraw.push({ label: 'Expected Spend Pace', color: '#94a3b8', dashed: true, pts: ptsSpendExp });
     linesToDraw.push({ label: 'Actual Spend Burned', color: '#EF4444', dashed: false, pts: ptsSpendReal });
   } else if (tab === 'social') {
@@ -3993,10 +4087,10 @@ function bgtLiveDiag(ch, expSales, expSpend, roasTarget) {
   if (spendVal > 0 && expSpend > 100) {
     const diffPct = Math.round(((expSpend - spendVal) / expSpend) * 100);
     if (diffPct >= 30) {
-      warnings.push(`<span style="color:var(--amber)">⚠️ Under-spending (-${diffPct}%)</span>`);
+      warnings.push(`<span style="color:var(--amber)">Under-spending (-${diffPct}%)</span>`);
     } else if (spendVal > expSpend * 1.2) {
       const overPct = Math.round(((spendVal - expSpend) / expSpend) * 100);
-      warnings.push(`<span style="color:var(--red)">🚨 Over-spending (+${overPct}%)</span>`);
+      warnings.push(`<span style="color:var(--red)">Over-spending (+${overPct}%)</span>`);
     }
   }
 
@@ -4004,7 +4098,7 @@ function bgtLiveDiag(ch, expSales, expSpend, roasTarget) {
   if (salesVal > 0 && expSales > 100) {
     const diffPct = Math.round(((expSales - salesVal) / expSales) * 100);
     if (diffPct >= 20) {
-      warnings.push(`<span style="color:var(--amber)">⚠️ Sales lagging target (-${diffPct}%)</span>`);
+      warnings.push(`<span style="color:var(--amber)">Sales lagging target (-${diffPct}%)</span>`);
     }
   }
 
@@ -4013,7 +4107,7 @@ function bgtLiveDiag(ch, expSales, expSpend, roasTarget) {
     const roas = salesVal / spendVal;
     if (roas < roasTarget * 0.9) {
       const diffPct = Math.round(((roasTarget - roas) / roasTarget) * 100);
-      warnings.push(`<span style="color:var(--red)">🚨 ROAS Lagging: ${roas.toFixed(2)}x vs Target ${roasTarget}x (-${diffPct}%)</span>`);
+      warnings.push(`<span style="color:var(--red)">ROAS Lagging: ${roas.toFixed(2)}x vs Target ${roasTarget}x (-${diffPct}%)</span>`);
     }
   }
 
@@ -4304,7 +4398,7 @@ function renderBgtCompare(data) {
       rows.push([cs.name + ' Sales', '₹' + fmt(cs.salesReal)]);
       rows.push([cs.name + ' Spend', '₹' + fmt(cs.spendReal)]);
     }
-    return `<div class="bgt-compare-panel" style="background:var(--navy2);border:1px solid var(--border);border-radius:12px;padding:20px">
+    return `<div class="bgt-compare-panel" style="background:#fff;border:1px solid var(--border);border-radius:12px;padding:20px">
       <div class="bgt-compare-label" style="font-weight:800;font-size:16px;color:var(--blue);margin-bottom:14px">${label}</div>
       ${rows.map(([k,v]) => `<div class="bgt-compare-row" style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.02)"><span class="bgt-compare-key" style="color:var(--mid);font-size:12px">${k}</span><span class="bgt-compare-val" style="font-weight:700;font-size:12px">${v}</span></div>`).join('')}
     </div>`;
@@ -4456,12 +4550,12 @@ function setPricingViewMode(mode) {}
 function renderCatalogBrands() {
   const grid = document.getElementById('catalog-brand-grid');
   if (!allBrands.length) {
-    grid.innerHTML = '<div class="empty"><div class="empty-icon">📋</div><div class="empty-title">No brands available</div></div>';
+    grid.innerHTML = '<div class="empty"><div class="empty-title">No brands available</div></div>';
     return;
   }
   grid.innerHTML = allBrands.map(b => `
     <div class="brand-card" onclick="openBrandCatalog('${b.id}')">
-      <div class="bc-icon">📋</div>
+      <div style="margin-bottom:12px">${brandAvatarHtml(b, 'lg')}</div>
       <div class="bc-name">${b.name}</div>
       <div class="bc-meta">${b.industry || '—'}</div>
       <div class="bc-stats">
@@ -4547,7 +4641,7 @@ function renderCatalogProducts() {
   }
 
   if (!filtered.length) {
-    grid.innerHTML = '<div class="empty" style="grid-column:1/-1"><div class="empty-icon">🔍</div><div class="empty-title">No matching products found</div></div>';
+    grid.innerHTML = '<div class="empty" style="grid-column:1/-1"><div class="empty-title">No matching products found</div></div>';
     document.getElementById('cat-sum-prods').textContent = 0;
     document.getElementById('cat-sum-vars').textContent = 0;
     return;
@@ -4577,8 +4671,8 @@ function renderCatalogProducts() {
           <div class="catalog-variant-top">
             <span class="catalog-variant-name" style="font-weight:700">${v.name}</span>
             <div style="display:flex;gap:4px">
-              <button class="btn-copy" onclick="copyVariantDetails('${encodeURIComponent(copyText).replace(/'/g, "%27")}', this)" title="Copy details">📋</button>
-              <button class="btn-history" onclick="openVariantHistory('${catalogActiveBrand.id}','${p.id}','${v.id}','${p.name} - ${v.name}')" title="Price history">🕒</button>
+              <button class="btn-copy" onclick="copyVariantDetails('${encodeURIComponent(copyText).replace(/'/g, "%27")}', this)" title="Copy details"><span class="msi" style="font-size:16px">content_copy</span></button>
+              <button class="btn-history" onclick="openVariantHistory('${catalogActiveBrand.id}','${p.id}','${v.id}','${p.name} - ${v.name}')" title="Price history"><span class="msi" style="font-size:16px">history</span></button>
             </div>
           </div>
           <div class="catalog-variant-prices">
@@ -4651,7 +4745,6 @@ async function openVariantHistory(brandId, productId, variantId, variantName) {
     if (!r || !r.history || !r.history.length) {
       timelineEl.innerHTML = `
         <div class="empty" style="border:none;background:none;padding:24px 0;text-align:center">
-          <div style="font-size:24px;margin-bottom:8px">📜</div>
           <div style="font-size:12px;color:var(--mid)">No adjustments logged yet. Future pricing adjustments will be logged automatically.</div>
         </div>`;
       return;
@@ -4743,7 +4836,7 @@ async function initActivityPage(range = 'today') {
   if (container) {
     container.innerHTML = `
       <div style="padding:40px 0;text-align:center;color:var(--mid)">
-        <span style="display:inline-block;animation:spin 1s linear infinite;margin-right:8px">⌛</span>
+        <span class="spinner" style="width:14px;height:14px;margin-right:8px"></span>
         Loading timeline activity...
       </div>
     `;
@@ -4784,7 +4877,6 @@ function renderActivityPageLogs(logs) {
   if (!logs || !logs.length) {
     container.innerHTML = `
       <div class="card" style="padding:40px;text-align:center;color:var(--mid)">
-        <div style="font-size:32px;margin-bottom:12px">📜</div>
         <div style="font-weight:600;font-size:14px;color:var(--dark)">No activity logs found</div>
         <div style="font-size:12px;margin-top:4px">Try adjusting your range or date filters.</div>
       </div>
@@ -4844,13 +4936,12 @@ function renderActivityPageLogs(logs) {
         <div class="activity-timeline">
           ${groupLogs.map(l => {
             const act = l.action;
-            let icon = '📝';
             let cls = 'update';
-            if (act.includes('LOGIN')) { icon = '🔑'; cls = 'login'; }
-            if (act.includes('CREATE')) { icon = '✨'; cls = 'create'; }
-            if (act.includes('UPDATE')) { icon = '✏️'; cls = 'update'; }
-            if (act.includes('DELETE')) { icon = '🗑️'; cls = 'delete'; }
-            if (act.includes('GENERATE')) { icon = '🧠'; cls = 'generate'; }
+            if (act.includes('LOGIN')) { cls = 'login'; }
+            if (act.includes('CREATE')) { cls = 'create'; }
+            if (act.includes('UPDATE')) { cls = 'update'; }
+            if (act.includes('DELETE')) { cls = 'delete'; }
+            if (act.includes('GENERATE')) { cls = 'generate'; }
             
             const d = new Date(l.created_at + 'Z');
             const timeStr = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -4859,7 +4950,6 @@ function renderActivityPageLogs(logs) {
             
             return `
               <div class="activity-timeline-card ${cls}">
-                <div style="font-size:16px;display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:rgba(0,0,0,0.02);flex-shrink:0">${icon}</div>
                 <div style="flex:1;min-width:0">
                   <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:4px">
                     <span style="font-weight:700;font-size:12.5px;color:var(--dark)">${l.user_name}</span>
@@ -4964,13 +5054,13 @@ function renderReportsListTable() {
         <td>
           <div style="display:flex;align-items:center;gap:6px">
             <input type="text" value="${shareUrl}" readonly style="width:160px;font-size:10px;padding:3px 6px;border:1px solid var(--border);border-radius:4px" onclick="this.select()">
-            <a href="${shareUrl}" target="_blank" class="btn sm" style="padding:4px 8px;text-decoration:none;display:inline-flex;align-items:center;gap:4px" title="Open client report in new tab">🔗 Open</a>
+            <a href="${shareUrl}" target="_blank" class="btn sm" style="padding:4px 8px;text-decoration:none;display:inline-flex;align-items:center;gap:4px" title="Open client report in new tab">Open</a>
           </div>
         </td>
         <td>
           <div style="display:flex;gap:4px">
             <button class="btn sm" onclick="loadReportDetails('${h.id}')">View</button>
-            <button class="btn sm danger" onclick="deleteReport('${h.id}')">🗑️</button>
+            <button class="btn sm danger" onclick="deleteReport('${h.id}')">Delete</button>
           </div>
         </td>
       </tr>
@@ -5012,6 +5102,16 @@ function openCreateReport(prefill) {
 
   const genBtn = document.getElementById('btn-generate-report');
   if (genBtn) { genBtn.disabled = false; genBtn.textContent = prefill ? 'Regenerate Report' : 'Generate Report'; }
+
+  // A new weekly report starts from the Meta / Google / Shopify numbers. Reopening a saved one
+  // keeps the inputs it was generated from (the Pull button refreshes them on request).
+  _weeklyPullSeq++;
+  setWeeklyPullStatus('', '');
+  if (manualPrefill) {
+    setWeeklyPullStatus('info', 'Showing the numbers this report was generated from. Use <strong>Pull from Meta, Google &amp; Shopify</strong> to refresh them from the APIs.');
+  } else {
+    pullWeeklyFromApis();
+  }
 }
 
 function backToReportsList() {
@@ -5059,6 +5159,9 @@ function handleReportTypeChange() {
 
 async function checkReportMissingData() {
   if (!activeBrand) return;
+  // Weekly fills its numbers from the API pull / grid, not these per-day forms.
+  const repType = document.querySelector('input[name="rep-type"]:checked');
+  if (repType && repType.value === 'weekly') return;
   const start = document.getElementById('rep-start-date').value;
   const end = document.getElementById('rep-end-date').value;
   if (!start || !end) return;
@@ -5104,16 +5207,24 @@ async function checkReportMissingData() {
 }
 
 // Field list for the weekly manual builder. Keys match what statsFromManualChannels() reads.
+// "Customers" is everyone who ordered (Shopify's Customers figure). New customers aren't shown,
+// but the pulled count rides along on the row (data-new-cust) for the deck's repeat-rate maths.
 const WEEKLY_MANUAL_FIELDS = [
   ['spend', 'Spend (₹)'],
   ['revenue', 'Revenue (₹)'],
   ['conversions', 'Orders'],
-  ['customers_acquired', 'Customers'],
+  ['customers', 'Customers'],
   ['clicks', 'Clicks'],
   ['impressions', 'Sessions'],
 ];
 
-function weeklyManualChannelList() {
+// The monthly builder reuses the weekly channel grid under the "mo" prefix. Its owned-media
+// channels have their own section (with sent / open / click fields the deck needs), so they are
+// kept out of the grid — listing them in both would count them twice.
+const MONTHLY_OWNED_CHANNELS = ['email', 'email_marketing', 'whatsapp', 'marketplace', 'push', 'retention'];
+const manualGridAllows = (prefix, ch) => prefix !== 'mo' || !MONTHLY_OWNED_CHANNELS.includes(ch);
+
+function weeklyManualChannelList(prefix = 'wk') {
   let cfg = activeBrand ? activeBrand.channels_config : null;
   if (typeof cfg === 'string') { try { cfg = JSON.parse(cfg); } catch (e) { cfg = cfg.split(',').map(s => s.trim()); } }
   if (!Array.isArray(cfg) || cfg.length === 0) cfg = ['meta', 'google'];
@@ -5121,7 +5232,7 @@ function weeklyManualChannelList() {
   const seen = new Set();
   ['shopify'].concat(cfg).forEach(c => {
     const k = String(c || '').trim().toLowerCase();
-    if (k && !seen.has(k)) { seen.add(k); list.push(k); }
+    if (k && !seen.has(k) && manualGridAllows(prefix, k)) { seen.add(k); list.push(k); }
   });
   return list;
 }
@@ -5140,8 +5251,9 @@ function weeklyManualRowHtml(side, chName, vals) {
       <label style="font-size:9px;margin-bottom:2px">${label}</label>
       <input type="number" min="0" step="any" class="wk-f" data-k="${key}" value="${val(key)}" placeholder="0" style="padding:4px;height:28px;font-size:11px">
     </div>`).join('');
+  const newCust = vals.customers_acquired != null && vals.customers_acquired !== '' ? ` data-new-cust="${parseInt(vals.customers_acquired) || 0}"` : '';
   return `
-    <div class="wk-manual-row" data-side="${side}" data-channel="${chName}" style="background:var(--off);padding:10px;border-radius:8px;border:1px solid var(--border)">
+    <div class="wk-manual-row" data-side="${side}" data-channel="${chName}"${newCust} style="background:var(--off);padding:10px;border-radius:8px;border:1px solid var(--border)">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
         <span style="font-weight:700;text-transform:capitalize;font-size:11px;color:var(--dark)">${chName}</span>
         <button type="button" class="btn sm danger" onclick="this.closest('.wk-manual-row').remove()" style="padding:1px 6px;font-size:10px">Remove</button>
@@ -5150,28 +5262,31 @@ function weeklyManualRowHtml(side, chName, vals) {
     </div>`;
 }
 
-function renderWeeklyManualBuilder(prefill) {
-  const sides = { current: document.getElementById('wk-current-channels'), previous: document.getElementById('wk-previous-channels') };
+function renderWeeklyManualBuilder(prefill, prefix = 'wk') {
+  const sides = { current: document.getElementById(`${prefix}-current-channels`), previous: document.getElementById(`${prefix}-previous-channels`) };
   if (!sides.current || !sides.previous) return;
-  const baseList = weeklyManualChannelList();
+  const baseList = weeklyManualChannelList(prefix);
   ['current', 'previous'].forEach(side => {
     const pf = (prefill && prefill[side]) ? prefill[side] : null;
     const names = [];
     const seen = new Set();
     (pf ? Object.keys(pf) : []).concat(baseList).forEach(n => {
       const k = String(n || '').trim().toLowerCase();
-      if (k && !seen.has(k)) { seen.add(k); names.push(k); }
+      if (k && !seen.has(k) && manualGridAllows(prefix, k)) { seen.add(k); names.push(k); }
     });
     sides[side].innerHTML = names.map(n => weeklyManualRowHtml(side, n, pf ? pf[n] : null)).join('');
   });
 }
 
-function addWeeklyManualChannel(side) {
-  const raw = prompt('Channel name (e.g. marketplace, zingbot, amazon, email):');
+function addWeeklyManualChannel(side, prefix = 'wk') {
+  const raw = prompt(prefix === 'mo'
+    ? 'Channel name (e.g. zingbot, amazon ads). Email, WhatsApp, marketplace and push go in Owned Media below:'
+    : 'Channel name (e.g. marketplace, zingbot, amazon, email):');
   if (!raw) return;
   const chName = raw.trim().toLowerCase();
   if (!chName) return;
-  const container = document.getElementById(side === 'previous' ? 'wk-previous-channels' : 'wk-current-channels');
+  if (!manualGridAllows(prefix, chName)) return alert('Enter that channel in the Owned Media section below.');
+  const container = document.getElementById(side === 'previous' ? `${prefix}-previous-channels` : `${prefix}-current-channels`);
   if (container.querySelector(`.wk-manual-row[data-channel="${chName}"]`)) return alert('That channel is already listed.');
   container.insertAdjacentHTML('beforeend', weeklyManualRowHtml(side === 'previous' ? 'previous' : 'current', chName, null));
 }
@@ -5200,8 +5315,112 @@ function updateWeeklyManualLabels() {
   }
 }
 
-function collectWeeklyManualSide(side) {
-  const container = document.getElementById(side === 'previous' ? 'wk-previous-channels' : 'wk-current-channels');
+// The previous period of the same length, ending the day before start — the same window
+// reports.php uses for WoW. Done in UTC so the date strings never shift with the timezone.
+function weeklyPrevRange(startStr, endStr) {
+  const day = 86400000;
+  const s = Date.parse(startStr + 'T00:00:00Z'), e = Date.parse(endStr + 'T00:00:00Z');
+  const len = Math.round((e - s) / day) + 1;
+  const iso = t => new Date(t).toISOString().split('T')[0];
+  return { start: iso(s - len * day), end: iso(s - day) };
+}
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function setWeeklyPullStatus(kind, html, prefix = 'wk') {
+  const el = document.getElementById(`${prefix}-pull-status`);
+  if (!el) return;
+  const tones = {
+    info:  ['var(--blue-soft)', 'var(--blue-ink)'],
+    ok:    ['var(--greeng)', '#0D652D'],
+    warn:  ['var(--amberg)', '#8A4B00'],
+    error: ['var(--redg)', '#A50E0E'],
+  };
+  const [bg, fg] = tones[kind] || tones.info;
+  el.style.display = html ? 'block' : 'none';
+  el.style.background = bg;
+  el.style.color = fg;
+  el.innerHTML = html || '';
+}
+
+// Write pulled channel totals into one side of the grid, adding rows for channels not listed yet.
+// Only the channels that came back are touched; anything else the user typed is left alone.
+function applyWeeklyPulled(side, channels, prefix = 'wk') {
+  const container = document.getElementById(side === 'previous' ? `${prefix}-previous-channels` : `${prefix}-current-channels`);
+  if (!container) return;
+  Object.entries(channels || {}).forEach(([ch, m]) => {
+    if (!manualGridAllows(prefix, ch)) return;
+    let row = container.querySelector(`.wk-manual-row[data-channel="${ch}"]`);
+    if (!row) {
+      container.insertAdjacentHTML('beforeend', weeklyManualRowHtml(side, ch, null));
+      row = container.lastElementChild;
+    }
+    row.querySelectorAll('.wk-f').forEach(inp => {
+      const v = parseFloat(m[inp.dataset.k]) || 0;
+      inp.value = v ? Math.round(v * 100) / 100 : '';
+    });
+    if (m.customers_acquired != null) row.dataset.newCust = parseInt(m.customers_acquired) || 0;
+  });
+}
+
+let _weeklyPullSeq = 0;
+async function pullWeeklyFromApis() {
+  if (!activeBrand) return;
+  const start = document.getElementById('rep-start-date').value;
+  const end = document.getElementById('rep-end-date').value;
+  if (!start || !end) return setWeeklyPullStatus('warn', 'Pick the week’s start and end dates first.');
+
+  const seq = ++_weeklyPullSeq;   // a newer pull (dates changed, button clicked again) wins
+  const prev = weeklyPrevRange(start, end);
+  const btn = document.getElementById('btn-wk-pull');
+  if (btn) { btn.disabled = true; btn.textContent = 'Pulling…'; }
+  setWeeklyPullStatus('info', '<span class="spinner" style="width:14px;height:14px;margin-right:8px"></span>Pulling this week and last week from Meta, Google Ads and Shopify — this can take up to a minute…');
+
+  try {
+    // One sync covers both weeks; it writes the daily numbers that range_stats then totals up.
+    // mode=daily skips the monthly-deck extras (cohort backfill, creatives, GA4, GSC).
+    const sync = await api(`/api/sync.php?brand_id=${activeBrand.id}&start_date=${prev.start}&end_date=${end}&mode=daily`);
+    if (seq !== _weeklyPullSeq) return;
+    const conn = (sync && sync.connected) || {};
+    const warnings = (sync && sync.warnings) || [];
+
+    if (!conn.shopify && !conn.meta && !conn.google_ads) {
+      setWeeklyPullStatus('error', `<strong>Nothing to pull.</strong> ${warnings.map(escapeHtml).join(' ') || 'This brand has no Shopify, Meta or Google Ads connection.'}<br>Until it's connected, type the week's numbers in below.`);
+      return;
+    }
+
+    const stats = await api(`/api/reports?action=range_stats&brand_id=${activeBrand.id}&start=${start}&end=${end}&prev_start=${prev.start}&prev_end=${prev.end}`);
+    if (seq !== _weeklyPullSeq) return;
+    applyWeeklyPulled('current', stats.current.channels);
+    applyWeeklyPulled('previous', stats.previous.channels);
+
+    const label = { shopify: 'Shopify', meta: 'Meta', google_ads: 'Google Ads' };
+    const parts = Object.keys(label).map(k => conn[k] ? `${label[k]} ✓` : `${label[k]} — not connected`);
+    const empty = !Object.keys(stats.current.channels || {}).length;
+    const tone = warnings.length || empty || parts.some(p => p.includes('not connected')) ? 'warn' : 'ok';
+    setWeeklyPullStatus(tone,
+      `<strong>${empty ? 'Pulled, but no numbers came back for this week.' : 'Filled in from the APIs.'}</strong> ${parts.join(' · ')}` +
+      (warnings.length ? `<br>${warnings.map(escapeHtml).join('<br>')}` : '') +
+      '<br>Check the figures below and add anything the APIs don’t cover before generating.');
+  } catch (e) {
+    if (seq === _weeklyPullSeq) setWeeklyPullStatus('error', `<strong>Pull failed:</strong> ${escapeHtml(e.message)}. You can still type the numbers in below.`);
+  } finally {
+    if (seq === _weeklyPullSeq && btn) { btn.disabled = false; btn.textContent = 'Pull from Meta, Google & Shopify'; }
+  }
+}
+
+// Changing the dates makes any pulled numbers belong to the wrong week, so pull again.
+function weeklyDatesChanged() {
+  const type = document.querySelector('input[name="rep-type"]:checked');
+  if (type && type.value === 'weekly' && document.getElementById('reports-create-view').style.display !== 'none') {
+    pullWeeklyFromApis();
+  }
+}
+
+function collectWeeklyManualSide(side, prefix = 'wk') {
+  const container = document.getElementById(side === 'previous' ? `${prefix}-previous-channels` : `${prefix}-current-channels`);
   const out = {};
   if (!container) return out;
   container.querySelectorAll('.wk-manual-row').forEach(row => {
@@ -5213,13 +5432,14 @@ function collectWeeklyManualSide(side) {
       rec[inp.dataset.k] = v;
       if (v) any = true;
     });
+    if (row.dataset.newCust) rec.customers_acquired = parseInt(row.dataset.newCust) || 0;
     if (ch && any) out[ch] = rec;
   });
   return out;
 }
 
-function collectWeeklyManual() {
-  return { current: collectWeeklyManualSide('current'), previous: collectWeeklyManualSide('previous') };
+function collectWeeklyManual(prefix = 'wk') {
+  return { current: collectWeeklyManualSide('current', prefix), previous: collectWeeklyManualSide('previous', prefix) };
 }
 
 function reopenWeeklyBuilder() {
@@ -5379,7 +5599,7 @@ async function loadReportDetails(reportId) {
         untappedContainer.style.display = 'block';
         untappedContainer.innerHTML = Object.keys(untappedChannels).map(ch => `
           <div style="background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3); padding:15px; border-radius:10px; margin-top:10px;">
-            <div style="color:var(--emerald); font-weight:700; text-transform:capitalize; margin-bottom:5px;">✨ ${ch} Ads</div>
+            <div style="color:var(--emerald); font-weight:700; text-transform:capitalize; margin-bottom:5px;">${ch} Ads</div>
             <div style="color:var(--mid); font-size:13px;">No spend was allocated to ${ch} this period. Activating this channel could be a strong opportunity to scale reach and acquire net-new customers.</div>
           </div>
         `).join('');
@@ -5403,7 +5623,7 @@ function renderReportCharts(channels, totals) {
   const spendData = Object.values(channels).map(c => c.spend);
   const revenueData = Object.values(channels).map(c => parseFloat(c.revenue || c.sales) || 0);
   
-  const colors = ['#2B4EFF', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899'];
+  const colors = ['#0B57D0', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899'];
   
   if (reportsChartSpend) reportsChartSpend.destroy();
   if (reportsChartRevenue) reportsChartRevenue.destroy();
@@ -5486,7 +5706,7 @@ function renderReportCharts(channels, totals) {
     data: {
       labels,
       datasets: [
-        { label: 'Spend', data: spendData, backgroundColor: 'rgba(43, 78, 255, 0.7)', borderColor: '#2B4EFF', borderWidth: 1, borderRadius: 4 },
+        { label: 'Spend', data: spendData, backgroundColor: 'rgba(11,87,208, 0.7)', borderColor: '#0B57D0', borderWidth: 1, borderRadius: 4 },
         { label: 'Revenue', data: revenueData, backgroundColor: 'rgba(16, 185, 129, 0.7)', borderColor: '#10B981', borderWidth: 1, borderRadius: 4 }
       ]
     },
@@ -5540,7 +5760,7 @@ function copyReportShareLink() {
   
   const btn = document.getElementById('btn-copy-share-link');
   btn.textContent = '✓ Copied Link';
-  setTimeout(() => { btn.textContent = '🔗 Copy Share Link'; }, 2000);
+  setTimeout(() => { btn.textContent = 'Copy Share Link'; }, 2000);
   
   showToast('Link copied to clipboard!', 'success');
 }
@@ -5566,7 +5786,7 @@ let currentEditReportData = null;
 // key -> [label, DB column on the report row, step for the input]
 const HEADLINE_KPIS = [
   ['spend',       'Spend (₹)',       'total_spend',       'any'],
-  ['revenue',     'Total Sales (₹)', 'total_revenue',     'any'],
+  ['revenue',     'Revenue (₹)',     'total_revenue',     'any'],
   ['conversions', 'Orders',          'total_conversions', '1'],
   ['roas',        'ROAS (x)',        'overall_roas',      '0.01'],
   ['cpa',         'CPA (₹)',         'overall_cpa',       'any'],
@@ -5592,9 +5812,14 @@ function renderEditHeadlineGrid(r) {
   }).join('');
 }
 
+// Same list as NON_AD_CHANNELS in api/reports.php: the headline adds up the ad accounts only
+// (Meta + Google, or Meta alone). Shopify's store total already contains the orders the ads drove.
+const NON_AD_CHANNELS = ['shopify', 'marketplace', 'email_marketing', 'email', 'whatsapp', 'push', 'retention'];
+
 function recalcHeadlineFromChannels() {
   let s = 0, rev = 0, ord = 0, cust = 0;
   document.querySelectorAll('.edit-channel-card').forEach(card => {
+    if (NON_AD_CHANNELS.includes(card.dataset.editChannel)) return;
     s   += parseFloat(card.querySelector('.ch-edit-spend').value) || 0;
     rev += parseFloat(card.querySelector('.ch-edit-revenue').value) || 0;
     ord += parseInt(card.querySelector('.ch-edit-orders').value) || 0;
@@ -5841,7 +6066,7 @@ async function submitEditReportData() {
 // === BRAND INTELLIGENCE ENGINE CONTROLLER ===
 
 let _ciIntelligence=null,_ciQuestions=[],_ciSources=[],_ciModules={},_ciCurrentTab='',_ciFounderAnswers={},_ciBrandName='',_ciBrandUrl='';
-const CI_MODULES=[{id:'diagnosis',label:'🔍 Diagnosis'},{id:'market_intelligence',label:'📊 Market'},{id:'customer_map',label:'👤 Customer'},{id:'brand_voice',label:'✍️ Brand Voice'},{id:'growth_playbook',label:'📣 Growth'},{id:'crm_retention',label:'📧 CRM'},{id:'revenue_model',label:'💰 Revenue'},{id:'execution_plan',label:'📅 90-Day Plan'},{id:'risk_scenarios',label:'⚠️ Risks'}];
+const CI_MODULES=[{id:'diagnosis',label:'Diagnosis'},{id:'market_intelligence',label:'Market'},{id:'customer_map',label:'Customer'},{id:'brand_voice',label:'Brand Voice'},{id:'growth_playbook',label:'Growth'},{id:'crm_retention',label:'CRM'},{id:'revenue_model',label:'Revenue'},{id:'execution_plan',label:'90-Day Plan'},{id:'risk_scenarios',label:'Risks'}];
 const CI_SCORE_LABELS={product_differentiation:'Product Differentiation',online_presence:'Online Presence & SEO',customer_sentiment:'Customer Sentiment',content_quality:'Content Quality',competitive_positioning:'Competitive Positioning',brand_clarity:'Brand Clarity',revenue_model_strength:'Revenue Model Strength',growth_momentum:'Growth Momentum'};
 
 function goToPhase(n){for(let i=1;i<=5;i++){const ph=document.getElementById('c-phase-'+i),st=document.getElementById('c-step-'+i);if(ph)ph.style.display=(i===n)?'':'none';if(st){st.classList.toggle('active',i===n);st.classList.toggle('done',i<n);}}}
@@ -5850,7 +6075,7 @@ function selectDepth(d){['standard','deep'].forEach(v=>{const el=document.getEle
 function initConsultantPage(){
   const b=activeBrand,badge=document.getElementById('consultant-active-brand-badge');
   if(!b){if(badge)badge.textContent='No brand selected';return;}
-  if(badge){badge.textContent='🏷 '+b.name;badge.style.background='rgba(43,78,255,0.1)';badge.style.color='var(--blue)';}
+  if(badge){badge.textContent=''+b.name;badge.style.background='rgba(11,87,208,0.1)';badge.style.color='var(--blue)';}
   const ne=document.getElementById('c-crawl-name'),ue=document.getElementById('c-crawl-url');
   if(ne&&!ne.value)ne.value=b.name||'';
   if(ue&&!ue.value)ue.value=b.website||'';
@@ -5871,7 +6096,7 @@ function startDeepCrawl(){
   _ciBrandName=name;_ciBrandUrl=url;_ciModules={};_ciIntelligence=null;
   const feedEl=document.getElementById('c-intel-feed'),startBtn=document.getElementById('c-start-crawl-btn');
   if(feedEl)feedEl.style.display='';
-  if(startBtn){startBtn.disabled=true;startBtn.textContent='⏳ Crawling...';}
+  if(startBtn){startBtn.disabled=true;startBtn.textContent='Crawling...';}
   const feedLog=document.getElementById('c-feed-log');
   if(feedLog)feedLog.innerHTML='';
   function appendLog(msg,color){if(!feedLog)return;const d=document.createElement('div');if(color)d.style.color=color;d.textContent=msg;feedLog.appendChild(d);feedLog.scrollTop=feedLog.scrollHeight;}
@@ -5883,18 +6108,18 @@ function startDeepCrawl(){
       for(const part of parts){const lines=part.split('\n');let event='message',data='';for(const line of lines){if(line.startsWith('event: '))event=line.slice(7);if(line.startsWith('data: '))data=line.slice(6);}
         if(!data)continue;let payload;try{payload=JSON.parse(data);}catch{continue;}
         if(event==='progress'){appendLog(payload.message);setProgress(payload.pct||0);}
-        else if(event==='start'){appendLog('🚀 '+payload.message,'var(--blue)');}
+        else if(event==='start'){appendLog(''+payload.message,'var(--blue)');}
         else if(event==='done'){
           _ciIntelligence=payload.intelligence;_ciQuestions=payload.questions||[];_ciSources=payload.sources||[];
           const stats=payload.stats||{},statMap={pages:'pages_crawled',searches:'search_results',reddit:'reddit_threads',competitors:'competitor_pages'};
           Object.entries(statMap).forEach(([k,v])=>{const el=document.getElementById('stat-'+k);if(el)el.textContent=stats[v]||0;});
           const sEl=document.getElementById('c-feed-stats');if(sEl)sEl.style.display='grid';
-          appendLog('✅ Research complete!','#10B981');setProgress(100);
+          appendLog('Research complete!','#10B981');setProgress(100);
           setTimeout(()=>{renderScorecard();goToPhase(2);},800);
-        }else if(event==='error'){appendLog('❌ '+(payload.message||'Error'),'#ef4444');if(startBtn){startBtn.disabled=false;startBtn.textContent='🚀 Start Intelligence Crawl';}}
+        }else if(event==='error'){appendLog(''+(payload.message||'Error'),'#ef4444');if(startBtn){startBtn.disabled=false;startBtn.textContent='Start Intelligence Crawl';}}
       }
     }
-  }).catch(err=>{appendLog('❌ Connection error: '+err.message,'#ef4444');if(startBtn){startBtn.disabled=false;startBtn.textContent='🚀 Start Intelligence Crawl';}});
+  }).catch(err=>{appendLog('Connection error: '+err.message,'#ef4444');if(startBtn){startBtn.disabled=false;startBtn.textContent='Start Intelligence Crawl';}});
 }
 
 function renderScorecard(){
@@ -5918,7 +6143,7 @@ function renderScorecard(){
 function proceedToBriefing(){renderBriefingQuestions();goToPhase(3);}
 function renderBriefingQuestions(){
   const container=document.getElementById('c-dynamic-questions');if(!container)return;
-  container.innerHTML=_ciQuestions.map(q=>'<div style="border:1px solid var(--border);border-radius:10px;padding:18px;background:#fff"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:12px;background:rgba(43,78,255,0.1);color:var(--blue)">'+(q.category||'General')+'</span><span style="font-size:12px;font-weight:700;color:var(--dark)">'+q.question+'</span></div><div style="font-size:11px;color:var(--mid);margin-bottom:10px;font-style:italic">Why this matters: '+(q.why||'')+'</div><textarea id="brief-'+q.id+'" placeholder="'+(q.placeholder||'Your answer...')+'" style="width:100%;min-height:80px;font-size:12px;resize:vertical" oninput="saveBriefingAnswer(\''+q.id+'\',this.value)"></textarea></div>').join('');
+  container.innerHTML=_ciQuestions.map(q=>'<div style="border:1px solid var(--border);border-radius:10px;padding:18px;background:#fff"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:12px;background:rgba(11,87,208,0.1);color:var(--blue)">'+(q.category||'General')+'</span><span style="font-size:12px;font-weight:700;color:var(--dark)">'+q.question+'</span></div><div style="font-size:11px;color:var(--mid);margin-bottom:10px;font-style:italic">Why this matters: '+(q.why||'')+'</div><textarea id="brief-'+q.id+'" placeholder="'+(q.placeholder||'Your answer...')+'" style="width:100%;min-height:80px;font-size:12px;resize:vertical" oninput="saveBriefingAnswer(\''+q.id+'\',this.value)"></textarea></div>').join('');
   Object.entries(_ciFounderAnswers).forEach(([id,val])=>{const el=document.getElementById('brief-'+id);if(el)el.value=val;});
 }
 function saveBriefingAnswer(id,value){_ciFounderAnswers[id]=value;}
@@ -5965,11 +6190,11 @@ function markDocumentDirty(){const el=document.getElementById('c-save-status');i
 async function regenerateCurrentModule(){
   if(!_ciCurrentTab)return;const mod=CI_MODULES.find(m=>m.id===_ciCurrentTab);
   if(!confirm('Regenerate "'+( mod?mod.label:_ciCurrentTab)+'"? This overwrites current content.'))return;
-  const btn=event.target;btn.disabled=true;btn.textContent='⏳ Regenerating...';
+  const btn=event.target;btn.disabled=true;btn.textContent='Regenerating...';
   const founderBrief={};_ciQuestions.forEach(q=>{if(_ciFounderAnswers[q.id])founderBrief[(q.category||'Q')+'_'+q.id]={question:q.question,answer:_ciFounderAnswers[q.id]};});
   try{const res=await apiFetch('api/consultant.php?action=generate_module',{brand_name:_ciBrandName,module_id:_ciCurrentTab,intelligence:_ciIntelligence||{},founder_brief:founderBrief});if(res.ok&&res.content){_ciModules[_ciCurrentTab]=res.content;renderDocPanel(_ciCurrentTab);showToast('Section regenerated!','success');}}
   catch(e){showToast('Regeneration failed: '+e.message,'error');}
-  btn.disabled=false;btn.textContent='🔄 Regenerate This Section';
+  btn.disabled=false;btn.textContent='Regenerate This Section';
 }
 
 async function saveConsultantDossier(silent){
@@ -6044,7 +6269,7 @@ function loadIntelKeysToUI(){
 function injectConsultantStyles(){
   if(document.getElementById('ci-styles'))return;
   const s=document.createElement('style');s.id='ci-styles';
-  s.textContent='.c-step{display:flex;align-items:center;gap:6px;font-weight:600;color:var(--mid);padding:6px 10px;border-radius:8px;transition:all .2s;font-size:12px}.c-step.active{color:var(--blue);background:rgba(43,78,255,.07);font-weight:700}.c-step.done{color:#10B981}.c-step-num{width:20px;height:20px;border-radius:50%;background:var(--border);color:var(--mid);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex-shrink:0}.c-step.active .c-step-num{background:var(--blue);color:#fff}.c-step.done .c-step-num{background:#10B981;color:#fff}.c-step-arrow{color:var(--border);font-size:12px}.export-card:hover{border-color:var(--blue)!important;transform:translateY(-2px);box-shadow:0 8px 24px rgba(43,78,255,.12)}.c-doc-tab:hover{color:var(--dark)!important;background:var(--off)}';
+  s.textContent='.c-step{display:flex;align-items:center;gap:6px;font-weight:600;color:var(--mid);padding:6px 10px;border-radius:8px;transition:all .2s;font-size:12px}.c-step.active{color:var(--blue);background:rgba(11,87,208,.07);font-weight:700}.c-step.done{color:#10B981}.c-step-num{width:20px;height:20px;border-radius:50%;background:var(--border);color:var(--mid);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex-shrink:0}.c-step.active .c-step-num{background:var(--blue);color:#fff}.c-step.done .c-step-num{background:#10B981;color:#fff}.c-step-arrow{color:var(--border);font-size:12px}.export-card:hover{border-color:var(--blue)!important;transform:translateY(-2px);box-shadow:0 8px 24px rgba(11,87,208,.12)}.c-doc-tab:hover{color:var(--dark)!important;background:var(--off)}';
   document.head.appendChild(s);
 }
 
@@ -6104,7 +6329,7 @@ function renderPoaBrandChips(brands) {
   chipsEl.innerHTML = validBrands.map(b => {
     const isSel = _poaSelectedBrands.includes(b.id);
     return `
-      <label style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:20px;border:1px solid ${isSel ? 'var(--blue)' : 'var(--border)'};background:${isSel ? 'rgba(43,78,255,0.08)' : '#fff'};cursor:pointer;font-size:12px;font-weight:${isSel ? '700' : '600'};color:${isSel ? 'var(--blue)' : 'var(--dark)'}">
+      <label style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:20px;border:1px solid ${isSel ? 'var(--blue)' : 'var(--border)'};background:${isSel ? 'rgba(11,87,208,0.08)' : '#fff'};cursor:pointer;font-size:12px;font-weight:${isSel ? '700' : '600'};color:${isSel ? 'var(--blue)' : 'var(--dark)'}">
         <input type="checkbox" value="${b.id}" ${isSel ? 'checked' : ''} onchange="togglePoaBrandSelection('${b.id}')" style="accent-color:var(--blue)">
         ${b.name}
       </label>
@@ -6251,7 +6476,7 @@ function switchPoaBriefTab(num) {
     'Next: Problems & Fixes ➔',
     'Next: Audience & Objections ➔',
     'Next: Competitors & Team ➔',
-    '🚀 Launch AI POA Generation'
+    'Launch AI POA Generation'
   ];
 
   for (let i = 1; i <= 5; i++) {
@@ -6263,11 +6488,11 @@ function switchPoaBriefTab(num) {
 
   const nextBtn = document.getElementById('poa-brief-next-btn');
   if (nextBtn) {
-    nextBtn.textContent = stepLabels[num - 1] || '🚀 Launch AI POA Generation';
+    nextBtn.textContent = stepLabels[num - 1] || 'Launch AI POA Generation';
     if (num === 5) {
       nextBtn.style.background = 'linear-gradient(135deg,#10B981,#059669)';
     } else {
-      nextBtn.style.background = 'linear-gradient(135deg,#2B4EFF,#6366f1)';
+      nextBtn.style.background = 'var(--blue)';
     }
   }
 }
@@ -6329,7 +6554,7 @@ async function submitPoaBriefAndGenerate() {
     team_lead: document.getElementById('poa-brief-team-lead')?.value || ''
   };
 
-  appendLog(`🚀 Starting AI Generation with Briefing Inputs for ${_poaSelectedBrands.length} brand(s)...`, 'var(--blue)');
+  appendLog(`Starting AI Generation with Briefing Inputs for ${_poaSelectedBrands.length} brand(s)...`, 'var(--blue)');
 
   try {
     const res = await api('/api/poa?action=generate', 'POST', briefPayload);
@@ -6338,7 +6563,7 @@ async function submitPoaBriefAndGenerate() {
     if (pPct) pPct.textContent = '100%';
 
     if (res && res.ok && res.results) {
-      appendLog('✅ Hyper-Personalized POA Generation complete!', '#10B981');
+      appendLog('Hyper-Personalized POA Generation complete!', '#10B981');
       setTimeout(() => {
         if (feedEl) feedEl.style.display = 'none';
         if (btn) btn.disabled = false;
@@ -6346,11 +6571,11 @@ async function submitPoaBriefAndGenerate() {
         showToast('Plan of Action generated with brief inputs!', 'success');
       }, 1000);
     } else {
-      appendLog('❌ Generation failed: ' + (res?.error || 'Unknown error'), '#ef4444');
+      appendLog('Generation failed: ' + (res?.error || 'Unknown error'), '#ef4444');
       if (btn) btn.disabled = false;
     }
   } catch (e) {
-    appendLog('❌ Error: ' + e.message, '#ef4444');
+    appendLog('Error: ' + e.message, '#ef4444');
     if (btn) btn.disabled = false;
   }
 }
@@ -7249,9 +7474,9 @@ function renderMonthlyReportsTable() {
       </td>
       <td>
         <div style="display:flex;gap:4px;flex-wrap:wrap">
-          <button class="btn sm" onclick="window.open('${viewUrl}','_blank')">👁 View Deck</button>
-          <button class="btn sm" onclick="navigator.clipboard.writeText('${fullShareUrl}').then(()=>showToast('Share link copied!','success'))" style="background:rgba(67,97,238,0.1);color:var(--blue);border:1px solid rgba(67,97,238,0.2)">🔗 Copy</button>
-          <button class="btn sm danger" onclick="deleteMonthlyReport('${h.id}')">🗑 Delete</button>
+          <button class="btn sm" onclick="window.open('${viewUrl}','_blank')">View Deck</button>
+          <button class="btn sm" onclick="navigator.clipboard.writeText('${fullShareUrl}').then(()=>showToast('Share link copied!','success'))" style="background:rgba(67,97,238,0.1);color:var(--blue);border:1px solid rgba(67,97,238,0.2)">Copy</button>
+          <button class="btn sm danger" onclick="deleteMonthlyReport('${h.id}')">Delete</button>
         </div>
       </td>
     </tr>`;
@@ -7259,15 +7484,16 @@ function renderMonthlyReportsTable() {
 }
 
 function openCreateMonthlyReport() {
-  if (!activeBrand) {
-    alert('Please select a brand from the top navigation first.');
-    return;
-  }
-  
   document.getElementById('monthly-list-view').style.display = 'none';
   document.getElementById('monthly-create-view').style.display = 'block';
-  document.getElementById('monthly-create-brand-meta').textContent = activeBrand.name;
-  
+
+  // The brand is picked here rather than from the sidebar; the current one is preselected.
+  const brandSel = document.getElementById('monthly-rep-brand');
+  brandSel.innerHTML = '<option value="">Select a brand…</option>' +
+    allBrands.map(b => `<option value="${b.id}">${escapeHtml(b.name)}</option>`).join('');
+  brandSel.value = activeBrand ? activeBrand.id : '';
+  document.getElementById('monthly-create-brand-meta').textContent = activeBrand ? activeBrand.name : 'Pick a brand and month';
+
   document.getElementById('monthly-rep-month').value = '';
   document.getElementById('monthly-rep-start-date').value = '';
   document.getElementById('monthly-rep-end-date').value = '';
@@ -7293,15 +7519,117 @@ function openCreateMonthlyReport() {
   document.getElementById('manual-push-open').value = 0;
   document.getElementById('manual-push-click').value = 0;
 
-  document.getElementById('monthly-sync-status').textContent = 'Crawl Shopify storefront, Meta/Google ads, GA4 funnel and GSC search impressions.';
-  document.getElementById('monthly-sync-status').style.color = '';
-  
   syncedMonthlyData = null;
+  _monthlyDeckSync = null;
+  _monthlyPullSeq++;   // drop any pull still running for a previous brand
+  renderWeeklyManualBuilder(null, 'mo');
+  setWeeklyPullStatus('', '', 'mo');
+  renderMonthlySummary();
+  const genBtn = document.getElementById('btn-generate-monthly-report');
+  if (genBtn) { genBtn.disabled = false; genBtn.textContent = 'Generate Monthly Deck'; }
+
+  // Like the weekly builder: start on the last full month and pull its numbers straight away.
+  const now = new Date();
+  const last = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  document.getElementById('monthly-rep-month').value = `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, '0')}`;
+  handleMonthlyMonthSelect();
 }
 
 function backToMonthlyList() {
+  _monthlyPullSeq++;
   document.getElementById('monthly-list-view').style.display = 'block';
   document.getElementById('monthly-create-view').style.display = 'none';
+}
+
+function handleMonthlyBrandSelect(id) {
+  activeBrand = allBrands.find(b => b.id === id) || null;
+  updateBrandUI();
+  document.getElementById('monthly-create-brand-meta').textContent = activeBrand ? activeBrand.name : 'Pick a brand and month';
+  // A different brand has different channels, so start the grid over before pulling.
+  _monthlyPullSeq++;
+  syncedMonthlyData = null;
+  _monthlyDeckSync = null;
+  renderWeeklyManualBuilder(null, 'mo');
+  setWeeklyPullStatus('', '', 'mo');
+  renderMonthlySummary();
+  if (activeBrand) pullMonthlyFromApis();
+}
+
+// The combined picture the deck leads with: Shopify's store totals next to what the ad accounts
+// (Meta + Google + any other ad channel in the grid) spent. Mirrors summaryFromStats() in
+// api/reports.php. Blended ROAS is every store sale over total ad spend; the ad-attributed revenue
+// is each platform's own claim and overlaps with the store sales, so it's never added on top.
+const MONTHLY_NON_AD = ['shopify', 'marketplace', 'email_marketing', 'email', 'whatsapp', 'push', 'retention'];
+function monthlySummaryOf(chs) {
+  const shop = chs.shopify || {};
+  let adSpend = 0, adRevenue = 0, adOrders = 0;
+  Object.entries(chs).forEach(([name, m]) => {
+    if (MONTHLY_NON_AD.includes(name)) return;
+    adSpend += +m.spend || 0; adRevenue += +m.revenue || 0; adOrders += +m.conversions || 0;
+  });
+  const sales = +shop.revenue || 0, orders = +shop.conversions || 0;
+  const div = (a, b) => b > 0 ? a / b : null;
+  return {
+    sales, orders, customers: +shop.customers || 0, aov: div(sales, orders),
+    adSpend, adRevenue, adOrders, adRoas: div(adRevenue, adSpend),
+    blendedRoas: sales > 0 ? div(sales, adSpend) : null,
+    costPerOrder: div(adSpend, orders),
+  };
+}
+
+function renderMonthlySummary() {
+  const box = document.getElementById('mo-summary');
+  if (!box) return;
+  const manual = collectWeeklyManual('mo');
+  if (!Object.keys(manual.current).length) {
+    box.innerHTML = `<div class="mo-empty">${activeBrand ? 'Numbers appear here once the pull finishes, or type them in under step 3.' : 'Pick a brand and month to pull Shopify, Meta and Google Ads into one report.'}</div>`;
+    return;
+  }
+  const cur = monthlySummaryOf(manual.current), prev = monthlySummaryOf(manual.previous);
+  const inr = v => v == null ? '—' : '₹' + Math.round(v).toLocaleString('en-IN');
+  const num = v => v == null ? '—' : Math.round(v).toLocaleString('en-IN');
+  const x = v => v == null ? '—' : v.toFixed(2) + 'x';
+  // lowerIsBetter flips the colour, e.g. cost per order going down is good news.
+  const change = (c, p, lowerIsBetter) => {
+    if (c == null || !p) return '';
+    const pct = (c - p) / p * 100;
+    const good = lowerIsBetter ? pct <= 0 : pct >= 0;
+    return `<span class="${good ? 'mo-up' : 'mo-down'}">${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%</span>`;
+  };
+  const kpi = (label, key, fmt, lowerIsBetter) => `
+    <div class="mo-kpi">
+      <div class="mo-kpi-label">${label}</div>
+      <div class="mo-kpi-value">${fmt(cur[key])}</div>
+      <div class="mo-kpi-sub"><span>Last month ${fmt(prev[key])}</span>${change(cur[key], prev[key], lowerIsBetter)}</div>
+    </div>`;
+
+  const rows = [];
+  const srcRow = (label, m, pm) => {
+    const spend = +m.spend || 0, rev = +m.revenue || 0, prevRev = +(pm || {}).revenue || 0;
+    rows.push(`<tr><td>${label}</td><td>${spend ? inr(spend) : '—'}</td><td>${inr(rev)}</td><td>${num(+m.conversions || 0)}</td>
+      <td>${spend ? x(rev / spend) : '—'}</td><td>${change(rev, prevRev) || '—'}</td></tr>`);
+  };
+  const label = n => ({ meta: 'Meta Ads', google: 'Google Ads' }[n] || n.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
+  Object.entries(manual.current).forEach(([n, m]) => { if (!MONTHLY_NON_AD.includes(n)) srcRow(label(n), m, manual.previous[n]); });
+  rows.push(`<tr class="mo-total"><td>All ads</td><td>${inr(cur.adSpend)}</td><td>${inr(cur.adRevenue)}</td><td>${num(cur.adOrders)}</td><td>${x(cur.adRoas)}</td><td>${change(cur.adRevenue, prev.adRevenue) || '—'}</td></tr>`);
+  if (manual.current.shopify) srcRow('Shopify store', manual.current.shopify, manual.previous.shopify);
+
+  box.innerHTML = `
+    <div class="mo-kpis">
+      ${kpi('Total sales', 'sales', inr)}
+      ${kpi('Orders', 'orders', num)}
+      ${kpi('Customers', 'customers', num)}
+      ${kpi('Avg order value', 'aov', inr)}
+      ${kpi('Ad spend', 'adSpend', inr, true)}
+      ${kpi('Blended ROAS', 'blendedRoas', x)}
+      ${kpi('Ad spend per order', 'costPerOrder', inr, true)}
+      ${kpi('Ad-attributed ROAS', 'adRoas', x)}
+    </div>
+    <table class="mo-src-table">
+      <thead><tr><th>Source</th><th>Spend</th><th>Revenue</th><th>Orders</th><th>ROAS</th><th>Revenue vs last month</th></tr></thead>
+      <tbody>${rows.join('')}</tbody>
+    </table>
+    <div class="mo-note">Total sales, orders and customers are the Shopify store totals. Blended ROAS is total sales divided by all ad spend. Meta and Google revenue is what each platform attributes to its own ads; it overlaps with store sales, so it isn't added on top.</div>`;
 }
 
 function handleMonthlyMonthSelect() {
@@ -7316,65 +7644,105 @@ function handleMonthlyMonthSelect() {
   
   document.getElementById('monthly-rep-start-date').value = firstDay;
   document.getElementById('monthly-rep-end-date').value = lastDay;
+
+  updateMonthlyManualLabels();
+  pullMonthlyFromApis();
 }
 
-async function triggerMonthlySync() {
-  if (!activeBrand) return;
+// The calendar month before the one starting on startStr — the same window reports.php compares
+// a monthly deck against. Done in UTC so the date strings never shift with the timezone.
+function monthlyPrevRange(startStr) {
+  const s = new Date(startStr + 'T00:00:00Z');
+  const iso = d => d.toISOString().split('T')[0];
+  return {
+    start: iso(new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth() - 1, 1))),
+    end: iso(new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth(), 0))),
+  };
+}
+
+function updateMonthlyManualLabels() {
+  const s = document.getElementById('monthly-rep-start-date').value;
+  const fmt = str => new Date(str + 'T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  const curEl = document.getElementById('mo-cur-title');
+  const prevEl = document.getElementById('mo-prev-title');
+  if (curEl) curEl.textContent = s ? `This Month · ${fmt(s)}` : 'This Month';
+  if (prevEl) prevEl.textContent = s ? `Previous Month · ${fmt(monthlyPrevRange(s).start)}` : 'Previous Month';
+}
+
+// Same flow as pullWeeklyFromApis: one quick daily-totals sync covering both months fills the
+// grid, then the full sync runs on in the background for what only the deck uses (campaigns,
+// creatives, GA4 funnel, Search Console, repeat-customer cohort). Generating waits for it.
+let _monthlyPullSeq = 0;
+let _monthlyDeckSync = null;
+async function pullMonthlyFromApis() {
+  if (!activeBrand) return setWeeklyPullStatus('warn', 'Pick a brand first.', 'mo');
   const start = document.getElementById('monthly-rep-start-date').value;
   const end = document.getElementById('monthly-rep-end-date').value;
-  
-  if (!start || !end) {
-    alert('Please select a target month first.');
-    return;
-  }
-  
-  const btn = document.getElementById('btn-sync-monthly');
-  const btnSpinner = document.getElementById('sync-btn-spinner');
-  const btnLabel = document.getElementById('sync-btn-label');
-  const statusSpinner = document.getElementById('monthly-sync-spinner');
-  const statusEl = document.getElementById('monthly-sync-status');
+  if (!start || !end) return setWeeklyPullStatus('warn', 'Pick the month first.', 'mo');
 
-  btn.disabled = true;
-  btnSpinner.style.display = 'inline-block';
-  btnLabel.textContent = 'Syncing…';
-  statusSpinner.style.display = 'inline-block';
-  statusEl.textContent = 'Contacting integrations, downloading storefront & ad campaign metrics — this can take up to a minute...';
-  statusEl.style.color = '#d97706';
+  const seq = ++_monthlyPullSeq;   // a newer pull (brand or month changed, button clicked again) wins
+  const brandId = activeBrand.id;
+  const prev = monthlyPrevRange(start);
+  const btn = document.getElementById('btn-mo-pull');
+  if (btn) { btn.disabled = true; btn.textContent = 'Pulling…'; }
+  syncedMonthlyData = null;
+  _monthlyDeckSync = null;
+  setWeeklyPullStatus('info', '<span class="spinner" style="width:14px;height:14px;margin-right:8px"></span>Pulling this month and last month from Shopify, Meta and Google Ads…', 'mo');
+  const done = () => { if (seq === _monthlyPullSeq && btn) { btn.disabled = false; btn.textContent = 'Pull again'; } };
 
   try {
-    const r = await api(`/api/sync.php?brand_id=${activeBrand.id}&start_date=${start}&end_date=${end}`);
-    if (r && r.ok) {
-      syncedMonthlyData = r;
-      let msg = `Sync completed! Shopify items: ${r.sync_shopify}, Meta: ${r.sync_meta}, Google Ads: ${r.sync_google_ads}, GA4: ${r.sync_ga4}, GSC: ${r.sync_gsc}.`;
-      // Sources that silently returned partial/no data (a Meta account the token can't reach,
-      // or Google Ads/GA4/GSC all riding on a disconnected shared OAuth token) now report why
-      // instead of just showing up as a quietly-empty section in the generated deck.
-      if (r.warnings && r.warnings.length) {
-        msg += ' ⚠️ ' + r.warnings.join(' ');
-        statusEl.style.color = '#d97706';
-      } else {
-        statusEl.style.color = '#10B981';
-      }
-      statusEl.textContent = msg;
-    } else {
-      syncedMonthlyData = null;
-      statusEl.textContent = 'Sync encountered errors: ' + (r?.error || 'unreachable');
-      statusEl.style.color = '#ef4444';
+    const sync = await api(`/api/sync.php?brand_id=${brandId}&start_date=${prev.start}&end_date=${end}&mode=daily`);
+    if (seq !== _monthlyPullSeq) return;
+    const conn = (sync && sync.connected) || {};
+    const warnings = (sync && sync.warnings) || [];
+
+    if (!conn.shopify && !conn.meta && !conn.google_ads) {
+      setWeeklyPullStatus('error', `<strong>Nothing to pull.</strong> ${warnings.map(escapeHtml).join(' ') || 'This brand has no Shopify, Meta or Google Ads connection.'}<br>Until it's connected, type the month's numbers in under step 3.`, 'mo');
+      document.getElementById('mo-grid-section').open = true;
+      renderMonthlySummary();
+      return done();
     }
-  } catch(e) {
-    syncedMonthlyData = null;
-    statusEl.textContent = 'Sync failed: ' + e.message;
-    statusEl.style.color = '#ef4444';
-  } finally {
-    btn.disabled = false;
-    btnSpinner.style.display = 'none';
-    btnLabel.textContent = '⚡ Sync API Data';
-    statusSpinner.style.display = 'none';
+
+    const stats = await api(`/api/reports?action=range_stats&brand_id=${brandId}&start=${start}&end=${end}&prev_start=${prev.start}&prev_end=${prev.end}`);
+    if (seq !== _monthlyPullSeq) return;
+    applyWeeklyPulled('current', stats.current.channels, 'mo');
+    applyWeeklyPulled('previous', stats.previous.channels, 'mo');
+    renderMonthlySummary();
+
+    const label = { shopify: 'Shopify', meta: 'Meta', google_ads: 'Google Ads' };
+    const parts = Object.keys(label).map(k => conn[k] ? `${label[k]}: pulled` : `${label[k]}: not connected`);
+    const empty = !Object.keys(stats.current.channels || {}).length;
+    const summary = `<strong>${empty ? 'No numbers came back for this month.' : 'Pulled.'}</strong> ${parts.join(' · ')}` +
+      (warnings.length ? `<br>${warnings.map(escapeHtml).join('<br>')}` : '');
+    setWeeklyPullStatus('info', summary + '<br><span class="spinner" style="width:12px;height:12px;margin-right:6px"></span>Now pulling the deck details (campaigns, creatives, GA4, Search Console, repeat customers). This can take a minute or two; you can check the numbers meanwhile.', 'mo');
+
+    _monthlyDeckSync = (async () => {
+      try {
+        const r = await api(`/api/sync.php?brand_id=${brandId}&start_date=${start}&end_date=${end}`);
+        if (seq !== _monthlyPullSeq) return;
+        syncedMonthlyData = r && r.ok ? r : null;
+        const w = ((r && r.warnings) || []).filter(x => !warnings.includes(x));
+        setWeeklyPullStatus(warnings.length || w.length || empty ? 'warn' : 'ok', summary +
+          `<br>Deck details: ${r.sync_meta} Meta and ${r.sync_google_ads} Google campaigns, GA4 ${r.sync_ga4 ? 'pulled' : 'not available'}, Search Console ${r.sync_gsc ? 'pulled' : 'not available'}.` +
+          (w.length ? `<br>${w.map(escapeHtml).join('<br>')}` : '') +
+          '<br>Ready to generate.', 'mo');
+      } catch (e) {
+        if (seq === _monthlyPullSeq) setWeeklyPullStatus('warn', summary + `<br><strong>Deck details failed:</strong> ${escapeHtml(e.message)}. The campaign, creative, GA4 and Search Console slides will be left out. Press Pull again to retry.`, 'mo');
+      } finally {
+        done();
+      }
+    })();
+  } catch (e) {
+    if (seq === _monthlyPullSeq) {
+      setWeeklyPullStatus('error', `<strong>Pull failed:</strong> ${escapeHtml(e.message)}. You can still type the numbers in under step 3.`, 'mo');
+      document.getElementById('mo-grid-section').open = true;
+    }
+    done();
   }
 }
 
 async function submitGenerateMonthlyReport() {
-  if (!activeBrand) return;
+  if (!activeBrand) return alert('Pick a brand first.');
   const start = document.getElementById('monthly-rep-start-date').value;
   const end = document.getElementById('monthly-rep-end-date').value;
   
@@ -7383,23 +7751,38 @@ async function submitGenerateMonthlyReport() {
     return;
   }
 
-  // Most of the deck's content (campaigns, funnel, cohort matrix, GSC, etc.) comes entirely
-  // from the synced API data, not from anything typed on this form — generating without a
-  // successful sync produces a deck that's empty everywhere except the manual Owned Media
-  // fields, which isn't obvious just from looking at this screen.
-  if (!syncedMonthlyData) {
-    const proceed = confirm(
-      "You haven't run a successful \"Sync API Data\" for this period yet.\n\n" +
-      'The deck will generate with Shopify, Meta, Google, GA4, and Search Console sections ' +
-      'empty — only the manually-entered Owned Media numbers will show real data.\n\n' +
-      'Generate anyway?'
-    );
-    if (!proceed) return;
+  // The headline numbers come from the This Month / Previous Month grid, like the weekly report.
+  const manual = collectWeeklyManual('mo');
+  if (Object.keys(manual.current).length === 0) {
+    return alert('Enter at least one channel’s numbers for this month before generating.');
   }
 
   const btn = document.getElementById('btn-generate-monthly-report');
+
+  // The deck-details sync started by the pull may still be running.
+  if (_monthlyDeckSync) {
+    btn.disabled = true;
+    btn.textContent = 'Waiting for deck details…';
+    await _monthlyDeckSync;
+  }
+
+  // Campaigns, creatives, funnel, cohort matrix and GSC come only from that sync — without it
+  // those deck sections come out empty, which isn't obvious from this screen.
+  if (!syncedMonthlyData) {
+    const proceed = confirm(
+      "The deck details (campaigns, creatives, GA4, Search Console, repeat customers) weren't pulled for this month.\n\n" +
+      'The deck will use the combined numbers, but the slides for those details will be left out.\n\n' +
+      'Generate anyway?'
+    );
+    if (!proceed) {
+      btn.disabled = false;
+      btn.textContent = 'Generate Monthly Deck';
+      return;
+    }
+  }
+
   btn.disabled = true;
-  btn.textContent = 'Compiling Deck...';
+  btn.textContent = 'Writing the deck… (up to 2 minutes)';
   
   const ownedMedia = {
     email: {
@@ -7434,6 +7817,7 @@ async function submitGenerateMonthlyReport() {
     report_type: 'monthly',
     start_date: start,
     end_date: end,
+    manual_input: manual,
     owned_media: ownedMedia,
     api_sync_data: syncedMonthlyData || {}
   };
@@ -7441,7 +7825,8 @@ async function submitGenerateMonthlyReport() {
   try {
     const r = await api('/api/reports?action=create', 'POST', payload);
     if (r && r.ok) {
-      showToast('Monthly performance deck created successfully! Opening deck...', 'success');
+      if (r.ai_error) alert(`The deck was created, but the written analysis failed (${r.ai_error}), so its summary and recommendation slides are left out. Generate again to retry.`);
+      else showToast('Monthly deck created. Opening it…', 'success');
       // Reload list to get unique_token, then open
       await initMonthlyReportsPage();
       backToMonthlyList();
@@ -7492,7 +7877,7 @@ async function triggerShopifyCatalogSync() {
     alert('Catalog sync failed: ' + e.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = '⚡ Sync Shopify Catalog';
+    btn.textContent = 'Sync Shopify Catalog';
   }
 }
 

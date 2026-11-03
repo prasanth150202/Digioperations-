@@ -194,8 +194,17 @@ if ($method === 'POST' && $action === 'save_missing') {
 
 // Helper to sum and compile performance statistics from a date range
 function aggregateStats(string $brandId, string $start, string $end): array {
-    $rows = dbAll('SELECT * FROM budget_days WHERE brand_id = ? AND day_date BETWEEN ? AND ?', [$brandId, $start, $end]);
-    
+    $rows = dbAll('SELECT * FROM budget_days WHERE brand_id = ? AND day_date BETWEEN ? AND ? ORDER BY updated_at DESC', [$brandId, $start, $end]);
+
+    // A brand can end up with two budget_months for the same month (created twice by hand), and
+    // then the same date has a row in each. Count every date once — the most recently written row
+    // wins — or every figure in the report comes out doubled.
+    $seenDates = [];
+    $rows = array_values(array_filter($rows, function ($r) use (&$seenDates) {
+        if (isset($seenDates[$r['day_date']])) return false;
+        return $seenDates[$r['day_date']] = true;
+    }));
+
     $channels = [];
     $totals = ['spend' => 0.0, 'revenue' => 0.0, 'conversions' => 0, 'customers_acquired' => 0, 'clicks' => 0, 'impressions' => 0];
 
@@ -222,7 +231,8 @@ function aggregateStats(string $brandId, string $start, string $end): array {
             $conv  = isset($data['conversions']) ? (int)$data['conversions'] : 0;
             $cust  = isset($data['customers_acquired']) ? (int)$data['customers_acquired'] : 0;
             $clk   = isset($data['clicks']) ? (int)$data['clicks'] : 0;
-            $imp   = isset($data['impressions']) ? (int)$data['impressions'] : 0;
+            // sync.php stores Meta / Google impressions under 'sessions'
+            $imp   = (int)($data['impressions'] ?? $data['sessions'] ?? 0);
 
             $channels[$chName]['spend']              += $sp;
             $channels[$chName]['revenue']             += $rev;
@@ -262,6 +272,247 @@ function aggregateStats(string $brandId, string $start, string $end): array {
     ];
 }
 
+// Channels that are not ad accounts. Shopify and the marketplace are storefront totals that already
+// include the sales Meta / Google drove; email, WhatsApp and push are owned media.
+const NON_AD_CHANNELS = ['shopify', 'marketplace', 'email_marketing', 'email', 'whatsapp', 'push', 'retention'];
+
+// The report headline (Spend, Revenue, Orders, ROAS, CPA, AOV): the ad accounts added together —
+// Meta + Google, or Meta alone when Google Ads isn't connected (it then has no rows), plus any
+// other ad channel typed into the weekly builder. ROAS / CPA / AOV are worked out from those sums.
+function headlineFromStats(array $stats): array {
+    $h = ['spend' => 0.0, 'revenue' => 0.0, 'conversions' => 0, 'customers_acquired' => 0, 'clicks' => 0, 'impressions' => 0];
+    $counted = [];
+    foreach (($stats['channels'] ?? []) as $name => $m) {
+        if (in_array($name, NON_AD_CHANNELS, true)) continue;
+        $h['spend']              += (float)($m['spend'] ?? 0);
+        $h['revenue']            += (float)($m['revenue'] ?? $m['sales'] ?? 0);
+        $h['conversions']        += (int)($m['conversions'] ?? 0);
+        $h['customers_acquired'] += (int)($m['customers_acquired'] ?? 0);
+        $h['clicks']             += (int)($m['clicks'] ?? 0);
+        $h['impressions']        += (int)($m['impressions'] ?? 0);
+        $counted[] = $name;
+    }
+    $h['spend'] = round($h['spend'], 2);
+    $h['revenue'] = round($h['revenue'], 2);
+    $cpaDen = $h['customers_acquired'] > 0 ? $h['customers_acquired'] : $h['conversions'];
+    $h['roas'] = $h['spend'] > 0 ? round($h['revenue'] / $h['spend'], 2) : 0.0;
+    $h['cpa']  = $cpaDen > 0 ? round($h['spend'] / $cpaDen, 2) : 0.0;
+    $h['aov']  = $h['conversions'] > 0 ? round($h['revenue'] / $h['conversions'], 2) : 0.0;
+    $h['ctr']  = $h['impressions'] > 0 ? round($h['clicks'] / $h['impressions'] * 100, 2) : 0.0;
+    $h['channels_counted'] = $counted;
+    return $h;
+}
+
+// The monthly deck's combined picture: Shopify's store totals next to what the ad accounts spent,
+// so the client sees one set of numbers instead of three dashboards to reconcile. Blended ROAS is
+// every store sale over total ad spend; ad-attributed revenue is each platform's own claim and
+// overlaps with the store sales. Mirrors monthlySummaryOf() in assets/app.js.
+function summaryFromStats(array $stats): array {
+    $shop = $stats['channels']['shopify'] ?? [];
+    $h = headlineFromStats($stats);
+    $sales = round((float)($shop['revenue'] ?? $shop['sales'] ?? 0), 2);
+    $orders = (int)($shop['conversions'] ?? 0);
+    // 4 places so MoM % worked from these matches the deck, which uses the unrounded figures.
+    $div = fn($a, $b) => $b > 0 ? round($a / $b, 4) : null;
+    return [
+        'store_sales'    => $sales,
+        'orders'         => $orders,
+        'customers'      => (int)($shop['customers'] ?? 0),
+        'new_customers'  => (int)($shop['customers_acquired'] ?? 0),
+        'aov'            => $div($sales, $orders),
+        'ad_spend'       => $h['spend'],
+        'ad_revenue'     => $h['revenue'],
+        'ad_roas'        => $div($h['revenue'], $h['spend']),
+        'blended_roas'   => $sales > 0 ? $div($sales, $h['spend']) : null,
+        'cost_per_order' => $div($h['spend'], $orders),
+    ];
+}
+
+// One line per channel for the AI prompts: each platform's own numbers.
+function channelSummaryLines(array $channels): array {
+    $out = [];
+    foreach ($channels as $cName => $metrics) {
+        $out[] = "- " . ucfirst(str_replace('_', ' ', $cName)) . ": Spend ₹" . number_format($metrics['spend'] ?? 0) . ", Revenue ₹" . number_format($metrics['revenue'] ?? 0) . ", ROAS " . ($metrics['roas'] ?? 0) . "x, Orders " . ($metrics['conversions'] ?? 0) . ", CPA ₹" . ($metrics['cpa'] ?? 0);
+    }
+    return $out;
+}
+
+// The monthly deck's written analysis, from a finished report_data: an executive summary, a
+// per-metric "why" for the MoM table, per-product drivers, funnel diagnostics, 4 inference cards,
+// 4 recommendation cards, and AI-drafted "Executed Initiatives" / "Strategy Deep-Dive" copy
+// (drafted from the metrics available, not a record of what was executed). Used when a report is
+// created and again when its numbers are edited in the deck.
+// Returns ['ai' => deck copy, 'highlights' => highlights/blockers/next_steps, 'error' => ?string].
+function monthlyNarrative(string $brandName, string $startDate, string $endDate, array $reportData): array {
+    $aiHighlights = ['highlights' => '', 'blockers' => '', 'next_steps' => ''];
+    $aiError = null;
+    $aiMonthly = [
+        'executive_summary' => '', 'mom_reasons' => new stdClass(), 'product_drivers' => new stdClass(),
+        'funnel_diagnostics' => '', 'inferences' => [], 'recommendations' => [],
+        'initiatives' => [], 'strategy_deep_dive' => new stdClass()
+    ];
+    $summary = $reportData['summary'] ?? [];
+    $prevSummary = $reportData['prev_period']['summary'] ?? [];
+    $headline = $reportData['headline'] ?? ['channels_counted' => []];
+    $channelSummaryLines = channelSummaryLines($reportData['channels'] ?? []);
+    $pctChange = fn($curr, $prev) => $prev > 0 ? round((($curr - $prev) / $prev) * 100, 1) : null;
+
+    try {
+        $systemMsg = "You are a performance marketing analyst writing an agency monthly client report. Analyze the supplied data and produce grounded, specific narratives — reference the actual numbers given, never invent figures not present in the input. Write in plain, professional business English: no emojis, no symbols used as decoration, no exclamation marks, no hype. Lead with the combined results (store sales, total ad spend, blended ROAS) rather than any single platform. Respond ONLY with a raw JSON object matching this exact schema (no markdown fences, no surrounding text): "
+            . '{"executive_summary": "2-3 sentence paragraph summarizing the month, referencing the real store sales, total ad spend and blended ROAS figures", '
+            . '"mom_reasons": {"store_sales": "one sentence on why total store sales changed", "orders": "...", "customers": "...", "aov": "...", "ad_spend": "...", "blended_roas": "...", "cost_per_order": "..."}, '
+            . '"product_drivers": {"<exact product name as given>": "one sentence on why this product performed well", "...": "..."}, '
+            . '"funnel_diagnostics": "1-2 sentences on funnel drop-off causes, or note that funnel event tracking is not connected if no funnel data was given", '
+            . '"inferences": [{"title": "short bolded-style claim", "detail": "one sentence explanation"}, ... exactly 4 items], '
+            . '"recommendations": [{"title": "short action title", "detail": "one sentence with a quantified target for next month"}, ... exactly 4 items], '
+            . '"initiatives": [{"name": "initiative name", "goal": "one sentence", "execution": "one sentence", "result": "one sentence with a real number from the data"}, ... exactly 3 items, inferred from the highlights/metrics — label them as agency activity consistent with the data, not fabricated events], '
+            . '"strategy_deep_dive": {"initiative_name": "same as one of the 3 initiatives above", "hypothesis": "one sentence", "creative_deployment": "one sentence", "broadcast_execution": "one sentence", "outcome": "one sentence with a real number"}, '
+            . '"highlights": "HTML bullet points (<br> separated) of what went well", "blockers": "HTML bullet points of concerns", "next_steps": "HTML bullet points of next actions"}';
+
+        $userMsg = "Brand: {$brandName}\n";
+        $userMsg .= "Period: {$startDate} to {$endDate}\n\n";
+        $adNames = implode(' + ', array_map('ucfirst', $headline['channels_counted'])) ?: 'none';
+        $userMsg .= "Combined results (Shopify store totals with the {$adNames} ad spend), this month vs last month:\n";
+        $line = function ($label, $key, $fmt) use ($summary, $prevSummary, $pctChange) {
+            $c = $summary[$key]; $p = $prevSummary[$key];
+            $mom = ($c !== null && $p !== null) ? $pctChange($c, $p) : null;
+            return "- {$label}: " . ($c === null ? 'n/a' : $fmt($c)) . " (last month " . ($p === null ? 'n/a' : $fmt($p)) . ", MoM " . ($mom === null ? 'n/a' : $mom . '%') . ")\n";
+        };
+        $inr = fn($v) => '₹' . number_format($v);
+        $times = fn($v) => round($v, 2) . 'x';
+        $userMsg .= $line('Total store sales (Shopify)', 'store_sales', $inr)
+            . $line('Orders', 'orders', 'number_format')
+            . $line('Customers who ordered', 'customers', 'number_format')
+            . $line('New customers', 'new_customers', 'number_format')
+            . $line('Average order value', 'aov', $inr)
+            . $line('Total ad spend', 'ad_spend', $inr)
+            . $line('Blended ROAS (store sales / ad spend)', 'blended_roas', $times)
+            . $line('Ad spend per order', 'cost_per_order', $inr)
+            . $line('Ad-attributed revenue (platform-reported, overlaps with store sales)', 'ad_revenue', $inr)
+            . $line('Ad-attributed ROAS', 'ad_roas', $times) . "\n";
+        $userMsg .= "Per-channel metrics (each platform's own numbers; for diagnosing which channel drove the moves, not for totalling):\n" . implode("\n", $channelSummaryLines) . "\n\n";
+
+        if (!empty($reportData['shopify_products'])) {
+            $userMsg .= "Top Products (name / revenue share / primary shipping region):\n";
+            foreach ($reportData['shopify_products'] as $p) {
+                $userMsg .= "- {$p['name']}: {$p['revenue_share']}% of product revenue, primary region {$p['primary_region']}\n";
+            }
+            $userMsg .= "\n";
+        }
+
+        if (!empty($reportData['ga4_funnel']) && !empty($reportData['ga4_funnel']['session_start'])) {
+            $f = $reportData['ga4_funnel'];
+            $unit = ($f['basis'] ?? '') === 'sessions' ? 'sessions reaching each step' : 'event counts';
+            $userMsg .= "Conversion Funnel (GA4, {$unit}): Sessions {$f['session_start']}, Product views " . ($f['view_item'] ?? 'n/a') . ", Add to cart {$f['add_to_cart']}, Checkout started {$f['begin_checkout']}, Purchases " . ($f['purchase'] ?? 'n/a') . ".";
+            if (($f['begin_checkout'] ?? 0) > ($f['add_to_cart'] ?? 0)) {
+                $userMsg .= " More sessions started checkout than added to cart, so many shoppers skip the cart (e.g. Buy Now); do not describe cart-to-checkout as a drop-off.";
+            }
+            $userMsg .= "\n\n";
+        } else {
+            $userMsg .= "Conversion Funnel: GA4 ecommerce event tracking not connected — no funnel data available.\n\n";
+        }
+
+        if (!empty($reportData['meta_ad_audit']) && is_array($reportData['meta_ad_audit'])) {
+            $ma = $reportData['meta_ad_audit'];
+            $userMsg .= "Meta Ads Audit: " . ($ma['angles_tested'] ?? 0) . " creatives tested, winning placement " . ($ma['winning_placement'] ?? '—') . " at " . ($ma['winning_placement_roas'] ?? 0) . "x ROAS, winning creative \"" . ($ma['winning_angle'] ?? '—') . "\"\n\n";
+        }
+
+        if (!empty($reportData['google_ad_audit']) && is_array($reportData['google_ad_audit'])) {
+            $ga = $reportData['google_ad_audit'];
+            $userMsg .= "Google Ads Audit: winning network " . ($ga['winning_network'] ?? '—') . " at " . ($ga['winning_network_roas'] ?? 0) . "x ROAS\n\n";
+        }
+
+        if (!empty($reportData['cohort_matrix'])) {
+            $latestCohort = end($reportData['cohort_matrix']);
+            $userMsg .= "Most recent acquisition cohort ({$latestCohort['cohort_month']}): {$latestCohort['cohort_size']} customers, Month 1 repeat rate " . ($latestCohort['months'][1] ?? 'N/A') . "%\n\n";
+        }
+
+        if (!empty($reportData['owned_media'])) {
+            $om = $reportData['owned_media'];
+            if (!empty($om['email'])) $userMsg .= "Email: Revenue ₹" . number_format($om['email']['revenue'] ?? 0) . ", Open Rate " . ($om['email']['open_rate'] ?? 0) . "%\n";
+            if (!empty($om['whatsapp'])) $userMsg .= "WhatsApp: Revenue ₹" . number_format($om['whatsapp']['revenue'] ?? 0) . ", Orders " . ($om['whatsapp']['orders'] ?? 0) . "\n";
+            if (!empty($om['push'])) $userMsg .= "Push Notifications: Revenue ₹" . number_format($om['push']['revenue'] ?? 0) . ", Open Rate " . ($om['push']['open_rate'] ?? 0) . "%\n";
+            $userMsg .= "\n";
+        }
+
+        $aiResult = stripEmoji(callJSON($systemMsg, $userMsg, 3500));
+        foreach (['highlights', 'blockers', 'next_steps'] as $k) {
+            if (isset($aiResult[$k])) $aiHighlights[$k] = $aiResult[$k];
+        }
+        foreach (['executive_summary', 'mom_reasons', 'product_drivers', 'funnel_diagnostics', 'inferences', 'recommendations', 'initiatives', 'strategy_deep_dive'] as $k) {
+            if (isset($aiResult[$k])) $aiMonthly[$k] = $aiResult[$k];
+        }
+    } catch (Throwable $e) {
+        $aiError = $e->getMessage();
+        $aiHighlights['highlights'] = "• Store sales were ₹" . number_format($summary['store_sales']) . " from " . number_format($summary['orders']) . " orders.<br>• Ad spend was ₹" . number_format($summary['ad_spend']) . ".";
+        $aiHighlights['blockers'] = "• The written analysis could not be generated for this report (" . htmlspecialchars($aiError) . ").";
+        $aiHighlights['next_steps'] = "• Generate the report again to add the written analysis.";
+        // Left blank on purpose: the deck writes its own one-line summary from the numbers and
+        // leaves out the slides that need the written analysis.
+        $aiMonthly['executive_summary'] = '';
+    }
+    return ['ai' => $aiMonthly, 'highlights' => $aiHighlights, 'error' => $aiError];
+}
+
+// Copy the numbers from $in onto $orig, key by key: only where $orig already holds a number (or
+// nothing) and $in holds a number, plus new plain-named numeric fields on an existing record.
+// Strings in $in are never taken, so a deck edit can change figures but not names or copy.
+function mergeNumbers($orig, $in) {
+    if (!is_array($orig) || !is_array($in)) return $orig;
+    $isNum = fn($v) => is_int($v) || is_float($v);
+    foreach ($in as $k => $v) {
+        if (!array_key_exists($k, $orig)) {
+            if (is_string($k) && preg_match('/^[a-z_]{1,40}$/', $k) && $isNum($v)) $orig[$k] = $v;
+            continue;
+        }
+        if (is_array($orig[$k])) $orig[$k] = mergeNumbers($orig[$k], $v);
+        elseif (($isNum($orig[$k]) || is_numeric($orig[$k]) || $orig[$k] === null) && $isNum($v)) $orig[$k] = $v;
+    }
+    return $orig;
+}
+
+// After figures are edited in the deck, rework everything stored alongside them for one period
+// (channel ROAS / CPA / CTR, totals, headline, combined summary) so report_data stays consistent.
+function refreshPeriodNumbers(array $p): array {
+    $totals = ['spend' => 0.0, 'revenue' => 0.0, 'conversions' => 0, 'customers_acquired' => 0, 'clicks' => 0, 'impressions' => 0];
+    if (!is_array($p['channels'] ?? null)) $p['channels'] = [];
+    foreach ($p['channels'] as &$m) {
+        if (!is_array($m)) continue;
+        $sp = (float)($m['spend'] ?? 0);
+        $rev = (float)($m['revenue'] ?? $m['sales'] ?? 0);
+        $conv = (int)($m['conversions'] ?? 0);
+        $den = ($m['customers_acquired'] ?? 0) > 0 ? (int)$m['customers_acquired'] : $conv;
+        $m['roas'] = $sp > 0 ? round($rev / $sp, 2) : 0.0;
+        $m['cpa'] = $den > 0 ? round($sp / $den, 2) : 0.0;
+        if (isset($m['impressions'])) $m['ctr'] = $m['impressions'] > 0 ? round(($m['clicks'] ?? 0) / $m['impressions'] * 100, 2) : 0.0;
+        $totals['spend'] += $sp;
+        $totals['revenue'] += $rev;
+        $totals['conversions'] += $conv;
+        $totals['customers_acquired'] += (int)($m['customers_acquired'] ?? 0);
+        $totals['clicks'] += (int)($m['clicks'] ?? 0);
+        $totals['impressions'] += (int)($m['impressions'] ?? 0);
+    }
+    unset($m);
+    $totals['roas'] = $totals['spend'] > 0 ? round($totals['revenue'] / $totals['spend'], 2) : 0.0;
+    $denT = $totals['customers_acquired'] > 0 ? $totals['customers_acquired'] : $totals['conversions'];
+    $totals['cpa'] = $denT > 0 ? round($totals['spend'] / $denT, 2) : 0.0;
+    $totals['aov'] = $totals['conversions'] > 0 ? round($totals['revenue'] / $totals['conversions'], 2) : 0.0;
+    $totals['ctr'] = $totals['impressions'] > 0 ? round(($totals['clicks'] / $totals['impressions']) * 100, 2) : 0.0;
+    $p['totals'] = $totals;
+    $p['headline'] = headlineFromStats($p);
+    $p['gross_revenue'] = $p['headline']['revenue'];
+    $p['gross_roas'] = $p['headline']['roas'];
+    $p['summary'] = summaryFromStats($p);
+    return $p;
+}
+
+// AI copy goes straight onto client slides; keep emoji and pictographs out of it.
+function stripEmoji($v) {
+    if (is_array($v)) return array_map('stripEmoji', $v);
+    if (!is_string($v)) return $v;
+    return trim(preg_replace('/[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}\x{FE0F}\x{200D}]/u', '', $v));
+}
+
 // Build the exact same {channels, totals} shape aggregateStats() returns, but straight from a
 // manually-entered channel map instead of the budget_days table. Used by the weekly report
 // builder, which now asks the user for the whole week's numbers up front (current + previous)
@@ -280,15 +531,16 @@ function statsFromManualChannels(array $chIn): array {
         $rev  = (float)($data['revenue'] ?? $data['sales'] ?? 0);
         $conv = (int)($data['conversions'] ?? $data['orders'] ?? 0);
         $cust = (int)($data['customers_acquired'] ?? 0);
+        $buyers = (int)($data['customers'] ?? 0);   // everyone who ordered, new or returning
         $clk  = (int)($data['clicks'] ?? 0);
         $imp  = (int)($data['impressions'] ?? $data['sessions'] ?? 0);
 
         // Nothing entered for this row — skip it so it doesn't show as a dead channel in the deck.
-        if ($sp == 0 && $rev == 0 && $conv == 0 && $cust == 0 && $clk == 0 && $imp == 0) continue;
+        if ($sp == 0 && $rev == 0 && $conv == 0 && $cust == 0 && $buyers == 0 && $clk == 0 && $imp == 0) continue;
 
         $channels[$chName] = [
             'spend' => $sp, 'revenue' => $rev, 'conversions' => $conv,
-            'customers_acquired' => $cust, 'clicks' => $clk, 'impressions' => $imp,
+            'customers_acquired' => $cust, 'customers' => $buyers, 'clicks' => $clk, 'impressions' => $imp,
         ];
         $totals['spend'] += $sp;
         $totals['revenue'] += $rev;
@@ -315,8 +567,37 @@ function statsFromManualChannels(array $chIn): array {
     return ['channels' => $channels, 'totals' => $totals, 'days_count' => 0];
 }
 
+// GET per-channel totals for two date ranges, read from budget_days after a sync. The weekly
+// builder calls this right after /api/sync.php to pre-fill its This Week / Previous Week grid
+// with the Meta / Google / Shopify numbers, which the user can still correct before generating.
+if ($method === 'GET' && $action === 'range_stats') {
+    $brandId = $_GET['brand_id'] ?? '';
+    $brand = dbGet('SELECT id, slug FROM brands WHERE id=?', [$brandId]);
+    if (!$brand || !canAccessBrand($user, $brand['slug'])) json_err('Access denied', 403);
+
+    $ranges = ['current' => ['start', 'end'], 'previous' => ['prev_start', 'prev_end']];
+    $out = ['ok' => true];
+    foreach ($ranges as $side => [$sKey, $eKey]) {
+        $s = $_GET[$sKey] ?? '';
+        $e = $_GET[$eKey] ?? '';
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $s) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $e)) {
+            json_err("$sKey and $eKey must be YYYY-MM-DD");
+        }
+        $out[$side] = aggregateStats($brand['id'], $s, $e);
+        // Customers who placed an order in the range, each counted once — Shopify's "Customers".
+        // Daily rows can't give this (someone ordering on two days would count twice), so it comes
+        // from the order ledger the sync keeps.
+        if (isset($out[$side]['channels']['shopify'])) {
+            $row = dbGet('SELECT COUNT(DISTINCT shopify_customer_id) c FROM shopify_customer_orders WHERE brand_id=? AND order_date BETWEEN ? AND ?', [$brand['id'], $s, $e]);
+            $out[$side]['channels']['shopify']['customers'] = (int)($row['c'] ?? 0);
+        }
+    }
+    json_out($out);
+}
+
 // POST create a report with AI highlights
 if ($method === 'POST' && $action === 'create') {
+    set_time_limit(300);   // the monthly AI write-up alone can take a minute or two
     $brandId = bodyGet('brand_id', '');
     $reportType = bodyGet('report_type', ''); // 'weekly' or 'monthly'
     $startDate = bodyGet('start_date', '');
@@ -329,16 +610,17 @@ if ($method === 'POST' && $action === 'create') {
     $brand = dbGet('SELECT id, name, slug, integrations_json FROM brands WHERE id=?', [$brandId]);
     if (!$brand || !canAccessBrand($user, $brand['slug'])) json_err('Access denied', 403);
     
-    // Weekly reports are now built from numbers the user types in for the whole week (this week +
-    // last week), because the live API sync needs too many retries to be depended on at report
-    // time. When that payload is present we skip the sync + budget_days aggregation entirely and
-    // feed the manual figures straight through the same pipeline. Monthly and the old
-    // sync-then-aggregate weekly path are unchanged and still run when no manual payload is sent.
-    $manualWeekly = bodyGet('manual_weekly', []);
-    $useManualWeekly = $reportType === 'weekly' && is_array($manualWeekly)
+    // Weekly and monthly reports are built from the numbers in the builder's grid (this period +
+    // the one before), pre-filled from the APIs and correctable by hand. When that payload is
+    // present we skip the budget_days aggregation entirely and feed the figures straight through
+    // the same pipeline; the old sync-then-aggregate path still runs when none is sent. The weekly
+    // builder sends it as manual_weekly, the monthly one as manual_input.
+    $manualWeekly = bodyGet('manual_input', []) ?: bodyGet('manual_weekly', []);
+    $useManualWeekly = in_array($reportType, ['weekly', 'monthly'], true) && is_array($manualWeekly)
         && !empty($manualWeekly['current']) && is_array($manualWeekly['current']);
 
-    // 2. Previous period of equal length, for WoW comparisons (dates always needed for report_data)
+    // 2. Previous period for WoW / MoM comparisons (dates always needed for report_data): the
+    // calendar month before for a monthly deck, otherwise the same number of days just before.
     $startDt = new DateTime($startDate);
     $endDt = new DateTime($endDate);
     $diffDays = (int)$startDt->diff($endDt)->days + 1;
@@ -346,7 +628,11 @@ if ($method === 'POST' && $action === 'create') {
     $prevEndDt = clone $startDt;
     $prevEndDt->modify('-1 day');
     $prevStartDt = clone $prevEndDt;
-    $prevStartDt->modify('-' . ($diffDays - 1) . ' days');
+    if ($reportType === 'monthly' && $startDt->format('d') === '01') {
+        $prevStartDt->modify('first day of this month');
+    } else {
+        $prevStartDt->modify('-' . ($diffDays - 1) . ' days');
+    }
 
     $prevStartDateStr = $prevStartDt->format('Y-m-d');
     $prevEndDateStr = $prevEndDt->format('Y-m-d');
@@ -452,75 +738,28 @@ if ($method === 'POST' && $action === 'create') {
         if ($prev <= 0) return null;
         return round((($curr - $prev) / $prev) * 100, 1);
     };
-    
-    $comparisons = [
-        'spend' => $pctChange($currentStats['totals']['spend'], $prevStats['totals']['spend']),
-        'revenue' => $pctChange($currentStats['totals']['revenue'], $prevStats['totals']['revenue']),
-        'conversions' => $pctChange($currentStats['totals']['conversions'], $prevStats['totals']['conversions']),
-        'roas' => $pctChange($currentStats['totals']['roas'], $prevStats['totals']['roas']),
-        'cpa' => $pctChange($currentStats['totals']['cpa'], $prevStats['totals']['cpa']),
-        'aov' => $pctChange($currentStats['totals']['aov'], $prevStats['totals']['aov']),
-    ];
 
-    // ── HEADLINE (Total Sales / Blended tROAS / Orders …) ──
-    // The per-channel "revenue" and "orders" from an API pull overlap: Meta / Google / ZingBot /
-    // Email each self-attribute credit for checkouts that already happened on Shopify, so summing
-    // them inflates the headline 2–4x. There the headline Sales / Orders come from Shopify + the
-    // Marketplace (a separate checkout) alone.
-    //   But in the manual weekly builder the user curates exactly what goes in. If they entered a
-    // Shopify (or Marketplace) storefront total we still de-dup to that. If they didn't — they're
-    // tracking revenue per acquisition channel and there is nothing to de-dup against — the
-    // headline is simply the sum of what they typed, so the deck reflects the entered numbers.
-    // Spend never overlaps, so the blended denominator is always every channel's spend summed.
-    $manualHasStorefront = $useManualWeekly && (
-        ($currentStats['channels']['shopify']['revenue'] ?? 0) > 0
-        || ($currentStats['channels']['marketplace']['revenue'] ?? 0) > 0
-    );
-    $useChannelSum = $useManualWeekly && !$manualHasStorefront;
+    // ── HEADLINE (Spend / Revenue / ROAS / Orders / CPA / AOV) ──
+    // The ad accounts summed: Meta + Google (Meta alone when Google isn't connected). Shopify is
+    // left out because its sales already contain the orders those ads drove, and the monthly
+    // owned-media inputs (email / WhatsApp / marketplace) only exist for the current month, so
+    // folding them in would also skew every MoM %. Both still show as their own rows and tiles.
+    // Weekly and monthly use the same headline, and every comparison is headline vs headline.
+    $headline = headlineFromStats($currentStats);
+    $prevHeadline = headlineFromStats($prevStats);
 
-    $headlineFrom = function(array $stats) use ($useChannelSum): array {
-        $ch = $stats['channels']; $t = $stats['totals'];
-        if ($useChannelSum) {
-            $rev  = $t['revenue'] ?? 0;
-            $ord  = $t['conversions'] ?? 0;
-            $cust = $t['customers_acquired'] ?? 0;
-        } else {
-            $rev  = ($ch['shopify']['revenue'] ?? 0) + ($ch['marketplace']['revenue'] ?? 0);
-            $ord  = ($ch['shopify']['conversions'] ?? 0) + ($ch['marketplace']['conversions'] ?? 0);
-            $cust = ($ch['shopify']['customers_acquired'] ?? 0) + ($ch['marketplace']['customers_acquired'] ?? 0);
-        }
-        $spend = $t['spend'] ?? 0;
-        $cpaDen = $cust > 0 ? $cust : $ord;
-        return [
-            'spend'       => $spend,
-            'revenue'     => $rev,
-            'conversions' => $ord,
-            'customers_acquired' => $cust,
-            'roas'        => $spend > 0 ? round($rev / $spend, 2) : 0.0,
-            'aov'         => $ord > 0 ? round($rev / $ord, 2) : 0.0,
-            'cpa'         => $cpaDen > 0 ? round($spend / $cpaDen, 2) : 0.0,
-        ];
-    };
-    $headline = $headlineFrom($currentStats);
-    $prevHeadline = $headlineFrom($prevStats);
+    $comparisons = [];
+    foreach (['spend', 'revenue', 'conversions', 'roas', 'cpa', 'aov'] as $k) {
+        $comparisons[$k] = $pctChange($headline[$k], $prevHeadline[$k]);
+    }
 
     // Names kept for the monthly deck / report_data consumers that already reference them.
     $grossRevenue = $headline['revenue'];
     $grossRoas = $headline['roas'];
     $prevGrossRevenue = $prevHeadline['revenue'];
     $prevGrossRoas = $prevHeadline['roas'];
-    $comparisons['gross_revenue'] = $pctChange($grossRevenue, $prevGrossRevenue);
-    $comparisons['gross_roas'] = $pctChange($grossRoas, $prevGrossRoas);
-
-    // Weekly reports render straight off the scalar reports.* columns and comps.{revenue,roas,…}
-    // (see report.html KPI tiles). Point those at the de-duplicated headline so the weekly deck
-    // stops showing inflated Sales / ROAS / Orders. The monthly deck reads report_data.gross_*
-    // explicitly and keeps comps.{cpa,aov} meaning the genuinely-blended CPA/AOV, so leave it be.
-    if ($reportType === 'weekly') {
-        foreach (['revenue', 'conversions', 'roas', 'aov', 'cpa'] as $k) {
-            $comparisons[$k] = $pctChange($headline[$k], $prevHeadline[$k]);
-        }
-    }
+    $comparisons['gross_revenue'] = $comparisons['revenue'];
+    $comparisons['gross_roas'] = $comparisons['roas'];
 
     // 3. AI narrative generation happens further below, once $reportData (meta/google/shopify/
     // GSC/cohort data) has been assembled — the monthly deck's narratives need that context.
@@ -572,6 +811,10 @@ if ($method === 'POST' && $action === 'create') {
     }
 
     if ($reportType === 'monthly') {
+        $summary = summaryFromStats($currentStats);
+        $prevSummary = summaryFromStats($prevStats);
+        $reportData['summary'] = $summary;
+        $reportData['prev_period']['summary'] = $prevSummary;
         $reportData['owned_media'] = bodyGet('owned_media', []);
         $apiSyncData = bodyGet('api_sync_data', []);
         
@@ -581,6 +824,7 @@ if ($method === 'POST' && $action === 'create') {
         $reportData['google_campaigns'] = $apiSyncData['google_campaigns'] ?? [];
         $reportData['google_ad_audit'] = $apiSyncData['google_ad_audit'] ?? [];
         $reportData['google_search_ads'] = $apiSyncData['google_search_ads'] ?? [];
+        $reportData['google_top_ads'] = $apiSyncData['google_top_ads'] ?? [];
         $reportData['ga4_channels'] = $apiSyncData['ga4_channels'] ?? [];
         $reportData['ga4_funnel'] = $apiSyncData['ga4_funnel'] ?? [];
         $reportData['gsc_pages'] = $apiSyncData['gsc_pages'] ?? [];
@@ -593,110 +837,28 @@ if ($method === 'POST' && $action === 'create') {
     }
 
     // ── AI NARRATIVE GENERATION ──
-    // Weekly reports keep the original lightweight schema. Monthly reports ask for the full set
-    // of narratives the deck needs: an executive summary, a per-metric "why" for the MoM table,
-    // per-product performance drivers, funnel diagnostics, 4 numbered inference cards, 4 numbered
-    // recommendation cards, and (since these are genuinely editorial content no metric can
-    // generate on its own) AI-drafted "Executed Initiatives" case studies and a "Strategy Deep-Dive"
-    // — drafted from the highlights/metrics available, not a real record of what was executed.
+    // Monthly reports get the full deck write-up from monthlyNarrative(); weekly reports keep the
+    // original lightweight summary-only call.
     $aiHighlights = ['highlights' => '', 'blockers' => '', 'next_steps' => ''];
-    $aiMonthly = [
-        'executive_summary' => '', 'mom_reasons' => new stdClass(), 'product_drivers' => new stdClass(),
-        'funnel_diagnostics' => '', 'inferences' => [], 'recommendations' => [],
-        'initiatives' => [], 'strategy_deep_dive' => new stdClass()
-    ];
+    $aiError = null;   // set when the monthly write-up fails, so the builder can say so
 
-    $totals = $currentStats['totals'];
-    $channelSummaryLines = [];
-    foreach ($currentStats['channels'] as $cName => $metrics) {
-        $channelSummaryLines[] = "- " . ucfirst(str_replace('_', ' ', $cName)) . ": Spend ₹" . number_format($metrics['spend'] ?? 0) . ", Revenue ₹" . number_format($metrics['revenue'] ?? 0) . ", ROAS " . ($metrics['roas'] ?? 0) . "x, Orders " . ($metrics['conversions'] ?? 0) . ", CPA ₹" . ($metrics['cpa'] ?? 0);
-    }
+    $channelSummaryLines = channelSummaryLines($currentStats['channels']);
 
     if ($reportType === 'monthly') {
-        try {
-            $systemMsg = "You are a performance marketing analyst writing an agency monthly client report. Analyze the supplied data and produce grounded, specific narratives — reference the actual numbers given, never invent figures not present in the input. Respond ONLY with a raw JSON object matching this exact schema (no markdown fences, no surrounding text): "
-                . '{"executive_summary": "2-3 sentence paragraph summarizing overall performance, referencing real spend/revenue/ROAS figures", '
-                . '"mom_reasons": {"spend": "one sentence on why spend changed", "revenue": "...", "conversions": "...", "roas": "...", "cpa": "...", "aov": "..."}, '
-                . '"product_drivers": {"<exact product name as given>": "one sentence on why this product performed well", "...": "..."}, '
-                . '"funnel_diagnostics": "1-2 sentences on funnel drop-off causes, or note that funnel event tracking is not connected if no funnel data was given", '
-                . '"inferences": [{"title": "short bolded-style claim", "detail": "one sentence explanation"}, ... exactly 4 items], '
-                . '"recommendations": [{"title": "short action title", "detail": "one sentence with a quantified target for next month"}, ... exactly 4 items], '
-                . '"initiatives": [{"name": "initiative name", "goal": "one sentence", "execution": "one sentence", "result": "one sentence with a real number from the data"}, ... exactly 3 items, inferred from the highlights/metrics — label them as agency activity consistent with the data, not fabricated events], '
-                . '"strategy_deep_dive": {"initiative_name": "same as one of the 3 initiatives above", "hypothesis": "one sentence", "creative_deployment": "one sentence", "broadcast_execution": "one sentence", "outcome": "one sentence with a real number"}, '
-                . '"highlights": "HTML bullet points (<br> separated) of what went well", "blockers": "HTML bullet points of concerns", "next_steps": "HTML bullet points of next actions"}';
-
-            $userMsg = "Brand: {$brand['name']}\n";
-            $userMsg .= "Period: {$startDate} to {$endDate}\n\n";
-            $userMsg .= "Current Period Totals:\n";
-            $userMsg .= "- Total Spend: ₹" . number_format($totals['spend']) . " (MoM: " . ($comparisons['spend'] ?? '—') . "%)\n";
-            $userMsg .= "- Gross Revenue (Shopify + Marketplace only — do not confuse with the sum of all channel figures below, which overlap): ₹" . number_format($grossRevenue) . " (MoM: " . ($comparisons['gross_revenue'] ?? '—') . "%)\n";
-            $userMsg .= "- Blended ROAS (Gross Revenue / Total Spend): {$grossRoas}x (MoM: " . ($comparisons['gross_roas'] ?? '—') . "%)\n";
-            $userMsg .= "- Orders: {$totals['conversions']} (MoM: " . ($comparisons['conversions'] ?? '—') . "%)\n";
-            $userMsg .= "- Blended CPA: ₹{$totals['cpa']} (MoM: " . ($comparisons['cpa'] ?? '—') . "%)\n";
-            $userMsg .= "- Blended AOV: ₹{$totals['aov']} (MoM: " . ($comparisons['aov'] ?? '—') . "%)\n\n";
-            $userMsg .= "Channel Metrics:\n" . implode("\n", $channelSummaryLines) . "\n\n";
-
-            if (!empty($reportData['shopify_products'])) {
-                $userMsg .= "Top Products (name / revenue share / primary shipping region):\n";
-                foreach ($reportData['shopify_products'] as $p) {
-                    $userMsg .= "- {$p['name']}: {$p['revenue_share']}% of product revenue, primary region {$p['primary_region']}\n";
-                }
-                $userMsg .= "\n";
-            }
-
-            if (!empty($reportData['ga4_funnel']) && !empty($reportData['ga4_funnel']['session_start'])) {
-                $f = $reportData['ga4_funnel'];
-                $userMsg .= "Conversion Funnel: Sessions {$f['session_start']}, Add to Cart {$f['add_to_cart']}, Checkout {$f['begin_checkout']}, Purchases {$totals['conversions']}\n\n";
-            } else {
-                $userMsg .= "Conversion Funnel: GA4 ecommerce event tracking not connected — no funnel data available.\n\n";
-            }
-
-            if (!empty($reportData['meta_ad_audit']) && is_array($reportData['meta_ad_audit'])) {
-                $ma = $reportData['meta_ad_audit'];
-                $userMsg .= "Meta Ads Audit: " . ($ma['angles_tested'] ?? 0) . " creatives tested, winning placement " . ($ma['winning_placement'] ?? '—') . " at " . ($ma['winning_placement_roas'] ?? 0) . "x ROAS, winning creative \"" . ($ma['winning_angle'] ?? '—') . "\"\n\n";
-            }
-
-            if (!empty($reportData['google_ad_audit']) && is_array($reportData['google_ad_audit'])) {
-                $ga = $reportData['google_ad_audit'];
-                $userMsg .= "Google Ads Audit: winning network " . ($ga['winning_network'] ?? '—') . " at " . ($ga['winning_network_roas'] ?? 0) . "x ROAS\n\n";
-            }
-
-            if (!empty($reportData['cohort_matrix'])) {
-                $latestCohort = end($reportData['cohort_matrix']);
-                $userMsg .= "Most recent acquisition cohort ({$latestCohort['cohort_month']}): {$latestCohort['cohort_size']} customers, Month 1 repeat rate " . ($latestCohort['months'][1] ?? 'N/A') . "%\n\n";
-            }
-
-            if (!empty($reportData['owned_media'])) {
-                $om = $reportData['owned_media'];
-                if (!empty($om['email'])) $userMsg .= "Email: Revenue ₹" . number_format($om['email']['revenue'] ?? 0) . ", Open Rate " . ($om['email']['open_rate'] ?? 0) . "%\n";
-                if (!empty($om['whatsapp'])) $userMsg .= "WhatsApp: Revenue ₹" . number_format($om['whatsapp']['revenue'] ?? 0) . ", Orders " . ($om['whatsapp']['orders'] ?? 0) . "\n";
-                if (!empty($om['push'])) $userMsg .= "Push Notifications: Revenue ₹" . number_format($om['push']['revenue'] ?? 0) . ", Open Rate " . ($om['push']['open_rate'] ?? 0) . "%\n";
-                $userMsg .= "\n";
-            }
-
-            $aiResult = callJSON($systemMsg, $userMsg, 3500);
-            foreach (['highlights', 'blockers', 'next_steps'] as $k) {
-                if (isset($aiResult[$k])) $aiHighlights[$k] = $aiResult[$k];
-            }
-            foreach (['executive_summary', 'mom_reasons', 'product_drivers', 'funnel_diagnostics', 'inferences', 'recommendations', 'initiatives', 'strategy_deep_dive'] as $k) {
-                if (isset($aiResult[$k])) $aiMonthly[$k] = $aiResult[$k];
-            }
-        } catch (Throwable $e) {
-            $aiHighlights['highlights'] = "• Campaign generated gross revenue of ₹" . number_format($headline['revenue']) . " with a blended ROAS of {$headline['roas']}x.<br>• Ad spend was managed at ₹" . number_format($headline['spend']) . ".";
-            $aiHighlights['blockers'] = "• AI narrative generation failed for this report (" . htmlspecialchars($e->getMessage()) . ") — showing raw metrics only.";
-            $aiHighlights['next_steps'] = "• Monitor blended CPA (currently ₹{$headline['cpa']}) to optimize audience targets.<br>• Adjust high-performing channel budgets.";
-            $aiMonthly['executive_summary'] = "Gross revenue reached ₹" . number_format($headline['revenue']) . " on ₹" . number_format($headline['spend']) . " of spend ({$headline['roas']}x blended ROAS). AI-generated narrative sections could not be produced for this report.";
-        }
-        $reportData['ai'] = $aiMonthly;
+        $narrative = monthlyNarrative($brand['name'], $startDate, $endDate, $reportData);
+        $reportData['ai'] = $narrative['ai'];
+        $aiHighlights = $narrative['highlights'];
+        $aiError = $narrative['error'];
     } else {
         // Weekly reports keep the original lightweight summary-only call.
         try {
             $systemMsg = "You are a professional performance marketing dashboard. Analyze the data and generate short summary notes explaining what happened this week and why, grounded in the numbers given (cite the actual figures and the week-over-week moves). Respond ONLY in valid JSON format matching this schema: {\"highlights\": \"HTML bullet points of what went well\", \"blockers\": \"HTML bullet points of performance blockers or concerns\", \"next_steps\": \"HTML bullet points of next actions\"}. Do not write any markdown fences or surrounding text, just the raw JSON.";
             $userMsg = "Brand: {$brand['name']}\nReport Type: Weekly\nPeriod: {$startDate} to {$endDate}\nPrevious week: {$prevStartDateStr} to {$prevEndDateStr}\n\n";
-            $userMsg .= "Headline (de-duplicated — Gross Sales counts the Shopify storefront + Marketplace only; the per-channel figures below overlap and must not be summed):\n";
-            $userMsg .= "- Total Blended Spend (Meta + Google + ZingBot + every other channel): ₹" . number_format($headline['spend']) . " (WoW: " . ($comparisons['spend'] ?? '—') . "%)\n";
-            $userMsg .= "- Gross Sales (Shopify + Marketplace): ₹" . number_format($headline['revenue']) . " (WoW: " . ($comparisons['revenue'] ?? '—') . "%)\n";
-            $userMsg .= "- Blended tROAS (Gross Sales / Total Blended Spend): {$headline['roas']}x (WoW: " . ($comparisons['roas'] ?? '—') . "%)\n";
+            $adNames = implode(' + ', array_map('ucfirst', $headline['channels_counted'])) ?: 'none';
+            $userMsg .= "Headline — the ad accounts ({$adNames}) summed; a Shopify row below is the store total and must not be added on top:\n";
+            $userMsg .= "- Ad Spend: ₹" . number_format($headline['spend']) . " (WoW: " . ($comparisons['spend'] ?? '—') . "%)\n";
+            $userMsg .= "- Ad Revenue: ₹" . number_format($headline['revenue']) . " (WoW: " . ($comparisons['revenue'] ?? '—') . "%)\n";
+            $userMsg .= "- Blended ROAS (Ad Revenue / Ad Spend): {$headline['roas']}x (WoW: " . ($comparisons['roas'] ?? '—') . "%)\n";
             $userMsg .= "- Orders: " . number_format($headline['conversions']) . " (WoW: " . ($comparisons['conversions'] ?? '—') . "%)\n";
             $userMsg .= "- Blended CPA: ₹" . number_format($headline['cpa']) . " (WoW: " . ($comparisons['cpa'] ?? '—') . "%) | Blended AOV: ₹" . number_format($headline['aov']) . " (WoW: " . ($comparisons['aov'] ?? '—') . "%)\n\n";
             $userMsg .= "Per-channel breakdown (self-reported by each platform — for diagnosing which channel drove the moves, NOT for totalling):\n" . implode("\n", $channelSummaryLines);
@@ -706,7 +868,7 @@ if ($method === 'POST' && $action === 'create') {
             if (isset($aiResult['blockers'])) $aiHighlights['blockers'] = $aiResult['blockers'];
             if (isset($aiResult['next_steps'])) $aiHighlights['next_steps'] = $aiResult['next_steps'];
         } catch (Throwable $e) {
-            $aiHighlights['highlights'] = "• Campaign generated gross sales of ₹" . number_format($headline['revenue']) . " with a blended tROAS of {$headline['roas']}x.<br>• Blended ad spend across all channels was ₹" . number_format($headline['spend']) . ".";
+            $aiHighlights['highlights'] = "• Ads generated revenue of ₹" . number_format($headline['revenue']) . " at a blended ROAS of {$headline['roas']}x.<br>• Ad spend was ₹" . number_format($headline['spend']) . ".";
             $aiHighlights['blockers'] = "• No significant blockers identified in the automated scan.";
             $aiHighlights['next_steps'] = "• Monitor blended CPA (currently ₹{$headline['cpa']}) to optimize audience targets.<br>• Adjust high-performing channel budgets.";
         }
@@ -771,7 +933,7 @@ if ($method === 'POST' && $action === 'create') {
     
     auditLog($user['id'], $user['name'], 'REPORT_GENERATE', "{$brand['name']} - {$startDate} to {$endDate}");
     
-    json_out(['ok' => true, 'report_id' => $reportId]);
+    json_out(['ok' => true, 'report_id' => $reportId, 'ai_error' => $aiError]);
 }
 
 // GET view report details
@@ -871,6 +1033,80 @@ if ($method === 'POST' && $action === 'update_data') {
     auditLog($user['id'], $user['name'], 'REPORT_EDIT', "{$report['brand_name']} - Report period: {$report['period_start']} to {$report['period_end']}");
     
     json_out(['ok' => true]);
+}
+
+// GET whether the signed-in user may edit this report's numbers — the monthly deck only shows its
+// "Edit numbers" button when this succeeds (clients opening the shared link get a 401 above).
+if ($method === 'GET' && $action === 'can_edit') {
+    $report = dbGet('SELECT b.slug FROM reports r JOIN brands b ON b.id = r.brand_id WHERE r.id=?', [$_GET['id'] ?? '']);
+    if (!$report || !canAccessBrand($user, $report['slug'])) json_err('Access denied', 403);
+    json_out(['ok' => true]);
+}
+
+// POST numbers edited in the monthly deck. Takes the deck's editable sections, keeps only their
+// numbers (mergeNumbers), reworks every derived figure and MoM %, and optionally rewrites the
+// written analysis from the new numbers. Returns the saved report_data for the deck to re-render.
+if ($method === 'POST' && $action === 'save_deck') {
+    set_time_limit(300);   // the rewrite can take a minute or two
+    $reportId = bodyGet('report_id', '');
+    $in = bodyGet('data', []);
+    if (!$reportId || !is_array($in)) json_err('report_id and data required');
+
+    $report = dbGet('SELECT r.*, b.slug, b.name as brand_name FROM reports r JOIN brands b ON b.id = r.brand_id WHERE r.id=?', [$reportId]);
+    if (!$report || !canAccessBrand($user, $report['slug'])) json_err('Access denied', 403);
+    if ($report['report_type'] !== 'monthly') json_err('Only monthly reports are edited here');
+
+    $d = json_decode($report['report_data'] ?? '{}', true) ?: [];
+    $d['channels'] = mergeNumbers($d['channels'] ?? [], $in['channels'] ?? []);
+    $d['prev_period'] = $d['prev_period'] ?? [];
+    $d['prev_period']['channels'] = mergeNumbers($d['prev_period']['channels'] ?? [], $in['prev_channels'] ?? []);
+    foreach (['ga4_funnel', 'meta_campaigns', 'google_campaigns', 'ga4_channels', 'owned_media'] as $k) {
+        if (isset($d[$k])) $d[$k] = mergeNumbers($d[$k], $in[$k] ?? []);
+    }
+
+    // Stored display strings that come from the edited numbers, in the format sync.php writes.
+    foreach (['meta_campaigns', 'google_campaigns'] as $k) {
+        foreach (($d[$k] ?? []) as $i => $c) {
+            $sp = (float)($c['spent'] ?? 0);
+            $d[$k][$i]['roas'] = $sp > 0 ? number_format((float)($c['sales'] ?? 0) / $sp, 1) . 'x' : '—';
+        }
+    }
+    foreach (($d['ga4_channels'] ?? []) as $lbl => $m) {
+        $d['ga4_channels'][$lbl]['convRate'] = number_format((float)($m['convRate'] ?? 0), 2, '.', '');
+    }
+
+    $cur = refreshPeriodNumbers(['channels' => $d['channels']]);
+    $prev = refreshPeriodNumbers(['channels' => $d['prev_period']['channels']]);
+    foreach (['channels', 'totals', 'headline', 'gross_revenue', 'gross_roas', 'summary'] as $k) {
+        $d[$k] = $cur[$k];
+        $d['prev_period'][$k] = $prev[$k];
+    }
+    $comparisons = [];
+    foreach (['spend', 'revenue', 'conversions', 'roas', 'cpa', 'aov'] as $k) {
+        $comparisons[$k] = $prev['headline'][$k] > 0 ? round(($cur['headline'][$k] - $prev['headline'][$k]) / $prev['headline'][$k] * 100, 1) : null;
+    }
+    $comparisons['gross_revenue'] = $comparisons['revenue'];
+    $comparisons['gross_roas'] = $comparisons['roas'];
+    $d['comparisons'] = $comparisons;
+
+    $aiError = null;
+    $notes = [$report['highlights'], $report['blockers'], $report['next_steps']];
+    if (bodyGet('rewrite_ai', false)) {
+        $narrative = monthlyNarrative($report['brand_name'], $report['period_start'], $report['period_end'], $d);
+        $aiError = $narrative['error'];
+        // A failed rewrite keeps the existing analysis rather than blanking it.
+        if (!$aiError) {
+            $d['ai'] = $narrative['ai'];
+            $notes = [$narrative['highlights']['highlights'], $narrative['highlights']['blockers'], $narrative['highlights']['next_steps']];
+        }
+    }
+
+    $h = $d['headline'];
+    dbRun('UPDATE reports SET total_spend=?, total_conversions=?, total_revenue=?, overall_cpa=?, overall_roas=?, overall_aov=?, report_data=?, highlights=?, blockers=?, next_steps=? WHERE id=?',
+        [$h['spend'], $h['conversions'], $h['revenue'], $h['cpa'], $h['roas'], $h['aov'], json_encode($d), $notes[0], $notes[1], $notes[2], $reportId]);
+    auditLog($user['id'], $user['name'], 'REPORT_EDIT', "{$report['brand_name']} - monthly deck numbers edited ({$report['period_start']} to {$report['period_end']})");
+
+    json_out(['ok' => true, 'report_data' => $d, 'ai_error' => $aiError]);
 }
 
 // POST save notes overrides
