@@ -327,3 +327,188 @@ function shopifyVisitChannel(?array $v): ?string {
 function shopifyOrderChannel(?array $lastVisit, ?array $firstVisit): string {
     return shopifyVisitChannel($lastVisit) ?? shopifyVisitChannel($firstVisit) ?? 'Direct';
 }
+
+// ── SHOPIFY'S OWN REPORTS FOR THE MONTHLY DECK ──
+// Each query below is the one Shopify's own admin screen runs (Growth → Attribution, the
+// sessions funnel, Analytics → Customer cohort analysis), so the deck shows the numbers the
+// brand sees in Shopify rather than our own re-working of order data. Checked against
+// Hapli earth's admin for November 2026: channel rows add up to Total sales (₹3,00,306,
+// 518 orders) exactly.
+
+/**
+ * Sales and orders per marketing channel, last non-direct click (Shopify's default model).
+ * Every order lands in exactly one row, so rows add up to the store's Total sales.
+ * Returns ['rows' => [['channel','traffic_type','sales','orders'], ...]] or ['error' => msg].
+ */
+function shopifyQlAttribution(string $sub, string $token, string $start, string $end): array {
+    $r = shopifyQL($sub, $token,
+        "FROM sales SHOW total_sales, orders GROUP BY marketing_channel, traffic_type "
+        . "WITH LAST_NON_DIRECT_CLICK_ATTRIBUTION SINCE {$start} UNTIL {$end} "
+        . "ORDER BY total_sales__last_non_direct_click DESC LIMIT 500");
+    if (isset($r['error'])) return $r;
+    $out = [];
+    foreach ($r['rows'] as $row) {
+        $pick = function (string $base) use ($row) {
+            foreach ($row as $k => $v) if ($k === $base || strpos($k, $base . '__') === 0) return $v;
+            return null;
+        };
+        $out[] = [
+            'channel' => trim((string)($row['marketing_channel'] ?? 'Unknown')) ?: 'Unknown',
+            'traffic_type' => strtolower(trim((string)($row['traffic_type'] ?? 'unknown'))),
+            'sales' => round((float)$pick('total_sales'), 2),
+            'orders' => (int)$pick('orders'),
+        ];
+    }
+    return ['rows' => $out];
+}
+
+/**
+ * Put Shopify's channel rows into the deck's channels. Shopify's names are kept; three things
+ * are folded so the client reads them correctly:
+ *  - rows Shopify lists as "Unknown" whose name is one of this brand's Meta campaign or ad set
+ *    names (links tagged utm_source=<campaign name>) count as Meta Ads, paid;
+ *  - WhatsApp bots, email tools and payment pages get a plain name;
+ *  - Unattributed stays its own row: Shopify had no visit to trace the order to.
+ * $metaNames: Meta campaign / ad set / ad names (any case).
+ */
+function shopifyAttributionChannels(array $rows, array $metaNames): array {
+    $known = [];
+    foreach ($metaNames as $n) { $n = strtolower(trim((string)$n)); if ($n !== '') $known[$n] = true; }
+    // The naming prefix the account uses ("df_he_" from "DF_HE_Sales_…"), from its campaigns.
+    $prefixes = [];
+    foreach (array_keys($known) as $n) {
+        if (preg_match('/^([a-z0-9]+_[a-z0-9]+_)/', $n, $m)) $prefixes[$m[1]] = ($prefixes[$m[1]] ?? 0) + 1;
+    }
+    $prefixes = array_keys(array_filter($prefixes, fn($c) => $c >= 2));
+    $agg = [];
+    $metaFolded = ['orders' => 0, 'sales' => 0.0, 'rows' => 0];
+    foreach ($rows as $r) {
+        // Keep rows with negative sales (returns): Shopify counts them in Total sales.
+        if ((int)$r['orders'] === 0 && abs((float)$r['sales']) < 0.005) continue;
+        $name = $r['channel'];
+        $lc = strtolower($name);
+        $type = $r['traffic_type'];
+        $label = $name;
+        $kind = $type === 'paid' ? 'paid' : ($type === 'direct' ? 'direct' : ($type === 'unattributed' ? 'unattributed' : 'organic'));
+        $isMetaName = isset($known[$lc]);
+        foreach ($prefixes as $p) if (strpos($lc, $p) === 0) $isMetaName = true;
+        if ($type === 'paid' && preg_match('/^(facebook|instagram|meta|messenger|audience network)$/', $lc)) $isMetaName = true;
+        if ($isMetaName) {
+            $label = 'Meta Ads'; $kind = 'paid';
+            $metaFolded['orders'] += $r['orders']; $metaFolded['sales'] += $r['sales']; $metaFolded['rows']++;
+        } elseif (preg_match('/whatsapp|zingbot|wati|interakt|gallabox|aisensy/', $lc)) {
+            $label = 'WhatsApp'; $kind = 'owned';
+        } elseif (preg_match('/klaviyo|mailchimp|omnisend|gmail|email|newsletter/', $lc)) {
+            $label = 'Email'; $kind = 'owned';
+        } elseif (preg_match('/razorpay|gokwik|shiprocket|cashfree|payu|paytm|phonepe/', $lc)) {
+            $label = 'Payment & checkout pages'; $kind = 'other';
+        } elseif ($lc === 'unattributed') {
+            $label = 'Not traceable'; $kind = 'unattributed';
+        } elseif ($lc === 'unknown' || $type === 'unknown') {
+            $label = $lc === 'unknown' ? 'Other' : $name; $kind = 'other';
+        } elseif ($type === 'paid') {
+            $label = $name . ($name === 'Meta Ads' || $name === 'Google Ads' ? '' : ' (paid)');
+        } elseif ($type === 'organic' && in_array($lc, ['instagram', 'facebook'], true)) {
+            $label = $name . ' (organic)';
+        } elseif ($type === 'organic' && $lc === 'google') {
+            $label = 'Google Search (organic)';
+        }
+        $key = $label . '|' . $kind;
+        if (!isset($agg[$key])) $agg[$key] = ['channel' => $label, 'kind' => $kind, 'orders' => 0, 'revenue' => 0.0, 'paid' => $kind === 'paid'];
+        $agg[$key]['orders'] += $r['orders'];
+        $agg[$key]['revenue'] = round($agg[$key]['revenue'] + $r['sales'], 2);
+    }
+    // Small "other" rows (one or two orders each) read as noise: fold them into one row.
+    $out = []; $rest = ['channel' => 'Other sources', 'kind' => 'other', 'orders' => 0, 'revenue' => 0.0, 'paid' => false];
+    foreach ($agg as $a) {
+        if ($a['kind'] === 'other' && $a['orders'] <= 2) { $rest['orders'] += $a['orders']; $rest['revenue'] += $a['revenue']; continue; }
+        $out[] = $a;
+    }
+    if ($rest['orders'] > 0) { $rest['revenue'] = round($rest['revenue'], 2); $out[] = $rest; }
+    usort($out, fn($a, $b) => $b['revenue'] <=> $a['revenue']);
+    return ['channels' => $out, 'meta_folded' => $metaFolded];
+}
+
+/**
+ * Shopify's store funnel: sessions, sessions that added to cart, reached checkout and
+ * completed checkout. Returns the four counts or ['error' => msg].
+ */
+function shopifyQlFunnel(string $sub, string $token, string $start, string $end): array {
+    $r = shopifyQL($sub, $token,
+        "FROM sessions SHOW sessions, sessions_with_cart_additions, sessions_that_reached_checkout, "
+        . "sessions_that_completed_checkout SINCE {$start} UNTIL {$end}");
+    if (isset($r['error'])) return $r;
+    $row = $r['rows'][0] ?? null;
+    if (!$row || !(int)($row['sessions'] ?? 0)) return ['error' => 'no sessions recorded'];
+    return [
+        'basis' => 'shopify_sessions',
+        'sessions' => (int)$row['sessions'],
+        'cart' => (int)($row['sessions_with_cart_additions'] ?? 0),
+        'checkout' => (int)($row['sessions_that_reached_checkout'] ?? 0),
+        'purchase' => (int)($row['sessions_that_completed_checkout'] ?? 0),
+    ];
+}
+
+/**
+ * Shopify's customer cohort analysis (Analytics → Customer cohort analysis): for each month's new
+ * customers (first order that month), the share who ordered again in month 0 (the same month),
+ * 1, 2 … after. Six cohorts ending with $end's month.
+ * The query is Shopify's own report query with only the range changed; its date range is
+ * relative to today (startOfMonth(-Nm)), the form that report accepts.
+ * Returns ['rows' => [['cohort_month','cohort_size','months'=>[0..5 => % or null]], ...]]
+ * or ['error' => msg].
+ */
+function shopifyQlCohorts(string $sub, string $token, string $end, int $cohorts = 6): array {
+    $endMonth = date('Y-m-01', strtotime($end));
+    $back = (int)((date('Y') - date('Y', strtotime($endMonth))) * 12 + (date('n') - date('n', strtotime($endMonth))));
+    if ($back < 0) $back = 0;
+    $from = $back + $cohorts - 1;
+    $untilExpr = $back === 0 ? 'today' : "endOfMonth(-{$back}m)";
+    $r = shopifyQL($sub, $token,
+        "FROM customer_cohorts_monthly SHOW customer_cohorts_monthly_customers, "
+        . "customer_cohorts_monthly_customers_customer_cohort_period_totals, "
+        . "customer_cohorts_monthly_customers_periods_since_first_purchase_totals, "
+        . "customer_cohorts_monthly_customers_totals, customer_cohorts_monthly_customer_retention_rate, "
+        . "customer_cohorts_monthly_customer_retention_rate_periods_since_first_purchase_totals, "
+        . "customer_cohorts_monthly_customer_retention_rate_totals, customer_cohorts_monthly_customers_in_cohort, "
+        . "customer_cohorts_monthly_customers_in_cohort_periods_since_first_purchase_totals, "
+        . "customer_cohorts_monthly_customer_retention_rate_customer_cohort_period_totals "
+        . "WHERE customer_cohorts_monthly_periods_since_first_purchase BETWEEN -1 AND 5 "
+        . "GROUP BY month, customer_cohorts_monthly_periods_since_first_purchase "
+        . "HAVING customer_cohorts_monthly_periods_since_first_purchase >= 0 "
+        . "SINCE startOfMonth(-{$from}m) UNTIL {$untilExpr} "
+        . "ORDER BY month ASC, customer_cohorts_monthly_periods_since_first_purchase ASC");
+    if (isset($r['error'])) return $r;
+    $until = date('Y-m-t', strtotime($endMonth));
+    $byMonth = []; $scaleVotes = 0;
+    foreach ($r['rows'] as $row) {
+        $m = substr((string)($row['month'] ?? ''), 0, 7);
+        $p = $row['customer_cohorts_monthly_periods_since_first_purchase'] ?? null;
+        if ($m === '' || $p === null || $p === '' || (int)$p < 0 || (int)$p > 5) continue;
+        $p = (int)$p;
+        if ($m > substr($until, 0, 7)) continue;
+        if (!isset($byMonth[$m])) $byMonth[$m] = ['cohort_month' => $m, 'cohort_size' => 0, 'months' => array_fill(0, 6, null)];
+        $size = (int)($row['customer_cohorts_monthly_customers_in_cohort'] ?? 0);
+        if ($size > $byMonth[$m]['cohort_size']) $byMonth[$m]['cohort_size'] = $size;
+        $periodStart = date('Y-m-01', strtotime($m . '-01 +' . $p . ' months'));
+        if ($periodStart > $until) continue;   // that month has not happened yet
+        $rate = (float)($row['customer_cohorts_monthly_customer_retention_rate'] ?? 0);
+        $came = (float)($row['customer_cohorts_monthly_customers'] ?? 0);
+        // Fraction or percentage? Compare with returning customers / cohort size in the same row.
+        if ($size > 0 && $rate > 0) {
+            $f = $came / $size;
+            $scaleVotes += abs($rate - $f) < abs($rate - $f * 100) ? 1 : -1;
+        }
+        $byMonth[$m]['months'][$p] = $rate;
+    }
+    if (!$byMonth) return ['error' => 'no cohorts returned'];
+    if ($scaleVotes === 0) {   // no counts to compare: rates all at or under 1 mean fractions
+        $max = 0;
+        foreach ($byMonth as $c) foreach ($c['months'] as $v) if ($v !== null && $v > $max) $max = $v;
+        $scaleVotes = $max <= 1 ? 1 : -1;
+    }
+    $scale = $scaleVotes > 0 ? 100 : 1;
+    foreach ($byMonth as &$c) foreach ($c['months'] as &$v) if ($v !== null) $v = round($v * $scale, 2);
+    unset($c, $v);
+    return ['rows' => array_values(array_slice($byMonth, -$cohorts)), 'source' => 'shopify_cohorts'];
+}

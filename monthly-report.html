@@ -870,7 +870,8 @@
         .slide-table tr.total td { background: var(--blue-soft) !important; color: var(--text-dark); border-top: 1px solid #D5E0FB; }
 
         /* Cover and closing: full-bleed navy */
-        #slide-1, #slide-21 { background: radial-gradient(1200px 500px at 85% 10%, #1B3A8A 0%, rgba(27,58,138,0) 60%), linear-gradient(135deg, #0B1B33 0%, #10264A 100%); color: #fff; }
+        /* Opaque colour stops only: PDF viewers draw see-through gradients differently (pdf.js turns them pink). */
+        #slide-1, #slide-21 { background: radial-gradient(1200px 520px at 85% 8%, #1B3A8A 0%, #142F6B 30%, #10264A 62%, #0D2140 100%); color: #fff; }
         #slide-1::before, #slide-21::before { height: 6px; }
         #slide-1 .slide-footer, #slide-21 .slide-footer { border-top-color: rgba(255,255,255,0.14); color: #9FB0CC; }
         #slide-1 .slide-footer::after, #slide-21 .slide-footer::after { color: #fff; }
@@ -887,8 +888,6 @@
         .work-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
         .work-tile { background: #fff; border: 1px solid var(--border-dark); border-radius: 14px; padding: 18px; box-shadow: var(--card-shadow); position: relative; overflow: hidden; }
         .work-tile::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--blue); }
-        .work-tile.hero { background: linear-gradient(135deg, #0B1B33, #1F3E8F); color: #fff; border: 0; }
-        .work-tile.hero::before { background: var(--teal); }
         .work-v { font-family: var(--font-hd); font-size: 34px; font-weight: 900; letter-spacing: -0.6px; color: var(--text-dark); line-height: 1; }
         .work-tile.hero .work-v { color: #fff; }
         .work-l { font-size: 11.5px; font-weight: 700; color: var(--text-dark); margin-top: 8px; }
@@ -905,9 +904,45 @@
         .media-card { justify-content: flex-start; gap: 18px; }
         #slide-work > div:nth-child(2) { align-items: center !important; }
         #slide-6 > div:nth-child(2) { display: flex; flex-direction: column; justify-content: center; }
-        .src-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-        .src-chip { font-size: 9.5px; font-weight: 700; padding: 3px 9px; border-radius: 20px; background: var(--green-soft); color: var(--green); }
-        .src-chip.form { background: #FFF4E5; color: #9A5B00; }
+        /* Cover: title on the left, the month's numbers on the right */
+        .cover-wrap { flex: 1; display: grid; grid-template-columns: 1.05fr 1fr; gap: 48px; align-items: center; padding-left: 12px; }
+        .cover-panel { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-radius: 18px; padding: 22px 24px; }
+        .cover-panel h4 { font-size: 10.5px; letter-spacing: 0.18em; text-transform: uppercase; color: #7FA2FF; font-weight: 800; margin-bottom: 14px; }
+        .cover-row { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 11px 0; border-top: 1px solid rgba(255,255,255,0.1); }
+        .cover-row:first-of-type { border-top: 0; }
+        .cover-row-l { font-size: 12px; color: #C7D3EA; }
+        .cover-row-v { font-family: var(--font-hd); font-size: 21px; font-weight: 800; color: #fff; text-align: right; }
+        .cover-pill { font-size: 10.5px; font-weight: 800; padding: 3px 8px; border-radius: 20px; min-width: 58px; text-align: center; }
+        .cover-pill.up { background: rgba(16,185,129,0.18); color: #6EE7B7; }
+        .cover-pill.down { background: rgba(251,146,60,0.18); color: #FDBA74; }
+        .cover-pill.flat { background: rgba(255,255,255,0.1); color: #C7D3EA; }
+        .cover-bars { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: end; height: 92px; margin-top: 34px; }
+        .cover-bar { border-radius: 8px 8px 3px 3px; position: relative; }
+        .cover-bar span { position: absolute; left: 0; right: 0; bottom: -18px; text-align: center; font-size: 9.5px; color: #9FB0CC; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+        .cover-bar b { position: absolute; left: 0; right: 0; top: -18px; text-align: center; font-size: 10.5px; color: #fff; }
+
+        /* Closing: thank-you on the left, next month's targets on the right */
+        .close-wrap { flex: 1; display: grid; grid-template-columns: 1.1fr 1fr; gap: 48px; align-items: center; padding-left: 12px; }
+        .close-panel { display: flex; flex-direction: column; gap: 12px; }
+        .close-panel h4 { font-size: 10.5px; letter-spacing: 0.18em; text-transform: uppercase; color: #7FA2FF; font-weight: 800; }
+        .close-card { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-left: 4px solid var(--teal); border-radius: 14px; padding: 14px 18px; }
+        .close-card-l { font-size: 10px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: #9FB0CC; }
+        .close-card-v { font-family: var(--font-hd); font-size: 24px; font-weight: 800; color: #fff; margin-top: 4px; }
+        .close-card-s { font-size: 11px; color: #C7D3EA; margin-top: 2px; }
+        .close-contacts { display: flex; gap: 12px; margin-top: 26px; }
+        .close-contact { border: 1px solid rgba(255,255,255,0.16); border-radius: 12px; padding: 10px 14px; font-size: 11px; color: #C7D3EA; line-height: 1.5; }
+        .close-contact strong { display: block; font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; color: #7FA2FF; }
+
+        /* Campaign slides: tables fit the slide (no scrolling, which a PDF or PPTX can't do) */
+        #slide-7 .grid-2, #slide-9 .grid-2 { grid-template-columns: 290px 1fr; align-items: start; }
+        #slide-7 .grid-2 > div:last-child, #slide-9 .grid-2 > div:last-child { overflow: visible !important; }
+        #table-meta-campaigns, #table-google-campaigns { width: 100%; table-layout: fixed; font-size: 11px; }
+        #table-meta-campaigns th:first-child, #table-google-campaigns th:first-child { width: 44%; }
+        #table-meta-campaigns td, #table-google-campaigns td { white-space: normal; word-break: break-word; }
+
+        /* Cohort grid shaded like Shopify's */
+        #table-cohort td.coh { text-align: center; font-weight: 700; }
+        #table-cohort th:nth-child(n+3) { text-align: center; }
     </style>
     <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 </head>
@@ -940,13 +975,15 @@
 
         <!-- SLIDE 1: COVER PAGE -->
         <div class="slide" id="slide-1">
-            <div style="flex:1; display:flex; flex-direction:column; justify-content:center; padding-left:12px">
-                <div style="font-size:15px; font-weight:900; letter-spacing:0.2em; margin-bottom:46px">DIGIFYCE<span style="color:#7FA2FF">.</span></div>
-                <div class="cover-kicker">Monthly Performance Report</div>
-                <h1 id="cover-brand" class="cover-brand">Brand Name</h1>
-                <p id="cover-date" class="cover-date">Month Year</p>
-                <div class="cover-stats" id="cover-stats"></div>
-                <p class="cover-by">Prepared by the Digifyce performance team &nbsp;·&nbsp; agent@digifyce.in &nbsp;·&nbsp; platform.digifyce.in</p>
+            <div class="cover-wrap">
+                <div>
+                    <div style="font-size:15px; font-weight:900; letter-spacing:0.2em; margin-bottom:46px">DIGIFYCE<span style="color:#7FA2FF">.</span></div>
+                    <div class="cover-kicker">Monthly Performance Report</div>
+                    <h1 id="cover-brand" class="cover-brand">Brand Name</h1>
+                    <p id="cover-date" class="cover-date">Month Year</p>
+                    <p class="cover-by">Prepared by the Digifyce performance team &nbsp;·&nbsp; agent@digifyce.in &nbsp;·&nbsp; platform.digifyce.in</p>
+                </div>
+                <div class="cover-panel" id="cover-panel"></div>
             </div>
             <div class="slide-footer">
                 <div>Digifyce Platform</div>
@@ -983,7 +1020,7 @@
             <div style="flex:1; display:flex; flex-direction:column; justify-content:center">
                 <table class="slide-table" id="table-sources" style="font-size:12.5px">
                     <thead>
-                        <tr><th>Source</th><th class="num">Spend</th><th class="num">Share of spend</th><th class="num">Revenue</th><th class="num">Orders</th><th class="num">ROAS</th><th class="num">Revenue vs last month</th></tr>
+                        <tr><th>Channel</th><th class="num">Spend</th><th class="num">Share of spend</th><th class="num">Revenue</th><th class="num">Orders</th><th class="num">ROAS</th><th class="num">Revenue vs last month</th></tr>
                     </thead>
                     <tbody></tbody>
                 </table>
@@ -1065,7 +1102,7 @@
                 </div>
             </div>
             <div class="slide-footer">
-                <div>Google Analytics 4 · sessions reaching each step</div>
+                <div id="funnel-source">Google Analytics 4 · sessions reaching each step</div>
                 <div>Slide</div>
             </div>
         </div>
@@ -1082,7 +1119,7 @@
             <div style="flex:1; overflow:auto">
                 <table class="slide-table" id="table-product-region">
                     <thead>
-                        <tr><th>Rank</th><th>Product</th><th>Primary Region</th><th>Revenue Share</th><th>Performance Driver</th></tr>
+                        <tr><th>Rank</th><th>Product</th><th>Primary Region</th><th>Revenue Share</th><th class="driver-col">Performance Driver</th></tr>
                     </thead>
                     <tbody></tbody>
                 </table>
@@ -1106,7 +1143,7 @@
             <div style="flex:1; overflow:auto">
                 <table class="slide-table" id="table-attribution">
                     <thead>
-                        <tr><th>Channel</th><th>Type</th><th class="num">Orders</th><th class="num">Net Sales</th><th class="num">Share of Sales</th></tr>
+                        <tr><th>Channel</th><th>Type</th><th class="num">Orders</th><th class="num" id="att-sales-h">Net Sales</th><th class="num">Share of Sales</th></tr>
                     </thead>
                     <tbody></tbody>
                 </table>
@@ -1419,11 +1456,18 @@
 
         <!-- SLIDE 21: CLOSING -->
         <div class="slide" id="slide-21">
-            <div style="flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center">
-                <div style="font-size:15px; font-weight:900; letter-spacing:0.2em; margin-bottom:34px">DIGIFYCE<span style="color:#7FA2FF">.</span></div>
-                <h1 style="font-family:var(--font-hd); font-size:50px; font-weight:900; letter-spacing:-1px; margin-bottom:14px; color:#fff">Thank you</h1>
-                <p style="font-size:16px; color:#C7D3EA; font-weight:500; margin-bottom:28px; max-width:640px; line-height:1.5">We are already at work on next month's plan. Your Digifyce account team is happy to walk you through any part of this report.</p>
-                <p style="font-size:11.5px; color:#9FB0CC">Account team: agent@digifyce.in &nbsp;·&nbsp; Support: support@digifyce.in &nbsp;·&nbsp; platform.digifyce.in</p>
+            <div class="close-wrap">
+                <div>
+                    <div style="font-size:15px; font-weight:900; letter-spacing:0.2em; margin-bottom:40px">DIGIFYCE<span style="color:#7FA2FF">.</span></div>
+                    <h1 style="font-family:var(--font-hd); font-size:56px; font-weight:900; letter-spacing:-1.2px; line-height:1; margin-bottom:16px; color:#fff">Thank you</h1>
+                    <p style="font-size:16px; color:#C7D3EA; font-weight:500; max-width:470px; line-height:1.5">We are already at work on next month's plan. Your Digifyce account team is happy to walk you through any part of this report.</p>
+                    <div class="close-contacts">
+                        <div class="close-contact"><strong>Account team</strong>agent@digifyce.in</div>
+                        <div class="close-contact"><strong>Support</strong>support@digifyce.in</div>
+                        <div class="close-contact"><strong>Portal</strong>platform.digifyce.in</div>
+                    </div>
+                </div>
+                <div class="close-panel" id="close-panel"></div>
             </div>
             <div class="slide-footer">
                 <div>Digifyce Agency Partner</div>
@@ -1778,7 +1822,8 @@
             const repRate = repRateNum.toFixed(1) + '%';
 
             const ga4Funnel = data.ga4_funnel || {};
-            const hasFunnelData = (ga4Funnel.session_start || 0) > 0;
+            const shFunnel = (data.shopify_funnel && data.shopify_funnel.sessions > 0) ? data.shopify_funnel : null;
+            const hasFunnelData = !!shFunnel || (ga4Funnel.session_start || 0) > 0;
             const shopifyPurchases = shFull.conversions || 0;
 
             // Cover Slide
@@ -1907,20 +1952,14 @@
             if (adNames.length > 1) {
                 srcRows.push(srcRow('All ads', { spend: S.ad_spend, revenue: S.ad_revenue, conversions: S.ad_orders }, { revenue: PS.ad_revenue }, 'total'));
             }
-            if (channels.shopify) srcRows.push(srcRow('Shopify store (all sales)', channels.shopify, prevChannels.shopify, 'total', 'shopify'));
+            if (channels.shopify) srcRows.push(srcRow('Total store sales (all channels)', channels.shopify, prevChannels.shopify, 'total', 'shopify'));
             ['marketplace', 'offline', 'influencer', 'email_marketing', 'whatsapp', 'sms'].forEach(n => {
                 if (channels[n] && (+channels[n].revenue || +channels[n].spend)) srcRows.push(srcRow(prettyCh(n), channels[n], null, '', n));
             });
             document.querySelector('#table-sources tbody').innerHTML = srcRows.join('');
             document.getElementById('sources-note').textContent = hasStore
-                ? `Shopify store sales include every order, whichever channel drove it. Meta and Google revenue is what each platform attributes to its own ads and overlaps with store sales, so it is not added on top. Blended ROAS (${xFmt(S.blended_roas)}) is store sales divided by total ad spend.`
+                ? `Total store sales include every website order, whichever channel brought it. Meta and Google revenue is what each platform credits to its own ads, so it overlaps with store sales and is not added on top. Blended ROAS (${xFmt(S.blended_roas)}) is total store sales divided by total ad spend.`
                 : 'Revenue for Meta and Google is what each platform attributes to its own ads.';
-            if (srcMap) {
-                const chips = Object.entries(srcMap).map(([n, src]) => src === 'api'
-                    ? `<span class="src-chip">${prettyCh(n)} · read from API</span>`
-                    : `<span class="src-chip form">${prettyCh(n)} · ${src === 'form' ? 'from the team form' : 'entered by the team'}</span>`);
-                document.getElementById('sources-note').insertAdjacentHTML('afterend', `<div class="src-chips">${chips.join('')}</div>`);
-            }
 
             // ── SLIDE 3: MoM TABLE w/ WHY ──
             const popTbody = document.querySelector('#table-comparison tbody');
@@ -1954,7 +1993,7 @@
                 </tr>`;
             }).join('');
             if (!metricsList.some(([key, , , , legacyKey]) => momReasons[key] || (legacyKey && momReasons[legacyKey]))) {
-                document.querySelector('#table-comparison thead th:last-child').textContent = '';
+                document.querySelectorAll('#table-comparison tr').forEach(tr => tr.lastElementChild && tr.lastElementChild.remove());
             }
             document.getElementById('slide3-period').textContent = rangeStr;
 
@@ -1967,13 +2006,15 @@
             const workTotal = wsum('total');
             const workNotes = (ownedAll.work_notes || []).filter(Boolean);
             const nextFocus = ownedAll.next_month_focus || '';
+            // Each tile is a count of changes logged in the ad accounts this month. Status toggles
+            // and system changes are left out: they are real, but read like padding to a client.
             const workTiles = [
-                { hero: true, v: workTotal, l: 'Account optimisations', s: [wm && wm.total ? `Meta Ads ${nFmt(wm.total)}` : '', wg && wg.total ? `Google Ads ${nFmt(wg.total)}` : ''].filter(Boolean).join(' · ') },
-                { v: wsum('campaigns_launched', 'ad_sets_launched', 'ad_groups_launched'), l: 'Campaigns & ad sets launched', s: 'New campaigns, ad sets and ad groups' },
-                { v: wsum('ads_launched', 'creative_updates'), l: 'New ads & creative updates', s: 'New ads and creative swaps' },
-                { v: wsum('budget_changes', 'bid_changes'), l: 'Budget & bidding adjustments', s: 'Budget and bid strategy changes' },
-                { v: wsum('targeting_changes', 'keywords_added'), l: 'Targeting & keyword refinements', s: 'Audience, placement and keyword changes' },
-                { v: wsum('status_changes'), l: 'Ads paused or switched on', s: 'Delivery managed through the month' }
+                { v: wsum('campaigns_launched'), l: 'New campaigns launched', s: 'Campaigns created this month' },
+                { v: wsum('ad_sets_launched', 'ad_groups_launched'), l: 'New ad sets launched', s: 'Audiences and placements set up' },
+                { v: wsum('ads_launched'), l: 'New ads published', s: 'Fresh ads put live' },
+                { v: wsum('creative_updates'), l: 'Creative refreshes', s: 'Ads updated with new creative or copy' },
+                { v: wsum('budget_changes', 'bid_changes'), l: 'Budget & bid changes', s: 'Spend moved towards what was selling' },
+                { v: wsum('targeting_changes', 'keywords_added'), l: 'Targeting refinements', s: 'Audience, placement and keyword changes' }
             ].filter(t => t.v > 0);
             const hasWork = workTotal > 0 || workNotes.length > 0;
             document.getElementById('work-tiles').innerHTML = workTiles.map(t =>
@@ -1988,15 +2029,22 @@
                 document.querySelector('#slide-work > div:nth-child(2)').style.gridTemplateColumns = '1fr';
             }
             if (!workTiles.length) document.getElementById('work-tiles').remove();
-            document.getElementById('work-note').textContent = wg && wg.partial
-                ? `Google Ads keeps 30 days of change history, so Google changes are counted from ${wg.counted_from}.` : '';
+            document.getElementById('work-note').textContent = [
+                workTiles.length ? `Each figure is a change recorded in the ${[wm && 'Meta Ads activity log', wg && 'Google Ads change history'].filter(Boolean).join(' and ')} during the month.` : '',
+                wg && wg.partial ? `Google Ads keeps 30 days of change history, so Google changes are counted from ${wg.counted_from}.` : ''
+            ].filter(Boolean).join(' ');
             document.getElementById('work-source').textContent = [wm && 'Meta Ads activity log', wg && 'Google Ads change history', workNotes.length && 'team log'].filter(Boolean).join(' · ') || 'Team log';
 
             // ── SLIDE 4: WEB CONVERSION FUNNEL ──
             // New reports count sessions reaching each step (ga4_funnel.basis = 'sessions');
             // older ones stored raw event counts with Shopify orders as the last step.
             const bySessions = ga4Funnel.basis === 'sessions';
-            let funnelStages = [
+            let funnelStages = shFunnel ? [
+                { key: 'sessions', name: 'Sessions', path: 'shopify_funnel.sessions', count: +shFunnel.sessions || 0 },
+                { key: 'cart', name: 'Added to cart', verb: 'added to cart', path: 'shopify_funnel.cart', count: +shFunnel.cart || 0 },
+                { key: 'checkout', name: 'Reached checkout', verb: 'reached checkout', path: 'shopify_funnel.checkout', count: +shFunnel.checkout || 0 },
+                { key: 'purchase', name: 'Purchased', verb: 'completed a purchase', path: 'shopify_funnel.purchase', count: +shFunnel.purchase || 0 }
+            ] : [
                 { key: 'sessions', name: 'Sessions', path: 'ga4_funnel.session_start', count: +ga4Funnel.session_start || 0 },
                 { key: 'view', name: 'Viewed a product', verb: 'viewed a product', path: 'ga4_funnel.view_item', count: +ga4Funnel.view_item || 0 },
                 { key: 'cart', name: 'Added to cart', verb: 'added to cart', path: 'ga4_funnel.add_to_cart', count: +ga4Funnel.add_to_cart || 0 },
@@ -2055,14 +2103,18 @@
                 const cartSkipped = skippedStages.find(st => st.key === 'cart');
                 if (cartSkipped) notes.push(`Add to cart is not shown: fewer sessions added to cart (${ed(cartSkipped.path, cartSkipped.count.toLocaleString('en-IN'))}) than started checkout, which means many shoppers go straight to checkout (for example with Buy Now) and skip the cart.`);
                 else if (skippedStages.length) notes.push(`${skippedStages.map(st => st.name).join(', ')} not shown: tracked for fewer sessions than the step after it.`);
-                if (bySessions && shopifyPurchases) notes.push(`Shopify recorded ${shopifyPurchases.toLocaleString('en-IN')} orders in the month; GA4 attributes purchases to ${fLast.count.toLocaleString('en-IN')} sessions.`);
+                if (shFunnel) notes.push(`Sessions that reached each step, as Shopify Analytics records them. A session that placed several orders counts once, so purchases (${fLast.count.toLocaleString('en-IN')}) can be fewer than the month's ${shopifyPurchases.toLocaleString('en-IN')} orders.`);
+                else if (bySessions && shopifyPurchases) notes.push(`Shopify recorded ${shopifyPurchases.toLocaleString('en-IN')} orders in the month; GA4 attributes purchases to ${fLast.count.toLocaleString('en-IN')} sessions.`);
                 document.getElementById('funnel-note').innerHTML = notes.join(' ');
+                document.getElementById('funnel-source').textContent = shFunnel ? 'Shopify Analytics · sessions reaching each step' : 'Google Analytics 4 · sessions reaching each step';
             }
 
             // ── SLIDE 5: PRODUCT PERFORMANCE BY REGION ──
             const prTbody = document.querySelector('#table-product-region tbody');
             const products = data.shopify_products || [];
             const productDrivers = ai.product_drivers || {};
+            const hasDrivers = products.some(p => productDrivers[p.name]);
+            if (!hasDrivers) document.querySelector('#table-product-region .driver-col').remove();
             if (products.length === 0) {
                 prTbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--gray)">No Shopify products sales aggregated.</td></tr>`;
                 document.getElementById('product-region-callout').textContent = 'No product/region data available for this period.';
@@ -2072,7 +2124,7 @@
                     <td style="font-weight:700">${p.name}</td>
                     <td>${p.primary_region || '—'}</td>
                     <td style="font-weight:700;color:var(--green)">${p.revenue_share || 0}%</td>
-                    <td style="color:var(--gray)">${productDrivers[p.name] || '—'}</td>
+                    ${hasDrivers ? `<td style="color:var(--gray)">${productDrivers[p.name] || '—'}</td>` : ''}
                 </tr>`).join('');
                 const top = products[0];
                 document.getElementById('product-region-callout').textContent =
@@ -2094,13 +2146,15 @@
             const PAID_NAMES = ['Meta Ads', 'Google Ads', 'Other Paid', 'Meta Paid', 'Google Paid'];
             const isPaidChannel = (r) => typeof r === 'object' ? (r.paid === true || PAID_NAMES.includes(r.channel)) : PAID_NAMES.includes(r);
             const OWNED_NAMES = ['Email', 'WhatsApp', 'SMS', 'Push'];
-            const attType = (r) => isPaidChannel(r) ? 'Paid ads' : OWNED_NAMES.includes(r.channel) ? 'Owned' : r.channel === 'Direct' ? 'Direct' : 'Organic & referral';
+            const KIND_LABEL = { paid: 'Paid ads', organic: 'Organic', direct: 'Direct', owned: 'Owned (WhatsApp, email)', unattributed: 'No visit recorded', other: 'Other' };
+            const attType = (r) => r.kind ? (KIND_LABEL[r.kind] || 'Other') : isPaidChannel(r) ? 'Paid ads' : OWNED_NAMES.includes(r.channel) ? 'Owned' : r.channel === 'Direct' ? 'Direct' : 'Organic & referral';
             const utmRows = [...(data.shopify_campaigns || [])].sort((a, b) => (b.revenue || 0) - (a.revenue || 0));
             const attTotalRevenue = utmRows.reduce((s, r) => s + (r.revenue || 0), 0);
             if (utmRows.length === 0) {
                 attTbody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--gray)">No Shopify order attribution (UTM/referrer) data found for this period.</td></tr>`;
                 document.getElementById('attribution-split-callout').textContent = 'No attribution data available for this period.';
             } else {
+                if ((data.shopify_attribution || {}).source === 'shopify_analytics') document.getElementById('att-sales-h').textContent = 'Sales';
                 attTbody.innerHTML = utmRows.map(r => `<tr>
                     <td style="font-weight:700">${r.channel}</td>
                     <td style="color:var(--gray)">${attType(r)}</td>
@@ -2109,12 +2163,20 @@
                     <td class="num" style="font-weight:700;color:var(--blue)">${attTotalRevenue > 0 ? (r.revenue / attTotalRevenue * 100).toFixed(1) : '0.0'}%</td>
                 </tr>`).join('');
                 const paidRevenue = utmRows.filter(r => isPaidChannel(r)).reduce((s, r) => s + (r.revenue || 0), 0);
-                const nonPaidRevenue = attTotalRevenue - paidRevenue;
+                const untraced = utmRows.filter(r => r.kind === 'unattributed').reduce((s, r) => s + (r.revenue || 0), 0);
+                const nonPaidRevenue = attTotalRevenue - paidRevenue - untraced;
                 const share = (v) => attTotalRevenue > 0 ? (v / attTotalRevenue * 100).toFixed(1) : '0.0';
-                document.getElementById('attribution-split-callout').textContent =
-                    `Paid ads drove ${share(paidRevenue)}% of store sales (${curr(paidRevenue)}); organic, owned and direct visits drove the other ${share(nonPaidRevenue)}% (${curr(nonPaidRevenue)}).`;
+                const traced = attTotalRevenue - untraced;
                 const att = data.shopify_attribution || {};
-                document.getElementById('attribution-source').textContent = att.source === 'shopify_customer_journey'
+                document.getElementById('attribution-split-callout').textContent = untraced > 0
+                    ? `Paid ads drove ${share(paidRevenue)}% of store sales (${curr(paidRevenue)}) and ${traced > 0 ? (paidRevenue / traced * 100).toFixed(0) : 0}% of the sales Shopify could trace to a visit. Organic, owned and direct visits brought ${share(nonPaidRevenue)}% (${curr(nonPaidRevenue)}); for ${share(untraced)}% Shopify recorded no visit, which happens when the order came through a payment or COD link rather than a browsing session.`
+                    : `Paid ads drove ${share(paidRevenue)}% of store sales (${curr(paidRevenue)}); organic, owned and direct visits drove the other ${share(nonPaidRevenue)}% (${curr(nonPaidRevenue)}).`;
+                const folded = +att.meta_folded_orders || 0;
+                if (folded > 0) document.getElementById('attribution-split-callout').textContent +=
+                    ` Meta Ads includes ${nFmt(folded)} orders from ad links tagged with the campaign name, which Shopify lists by that name.`;
+                document.getElementById('attribution-source').textContent = att.source === 'shopify_analytics'
+                    ? 'Shopify Analytics · Attribution report, last non-direct click'
+                    : att.source === 'shopify_customer_journey'
                     ? 'Shopify customer journeys · last non-direct click, one channel per order'
                     : 'Shopify landing pages & referrers · one channel per order';
             }
@@ -2149,7 +2211,7 @@
 
             const mcTbody = document.querySelector('#table-meta-campaigns tbody');
             const mcList = data.meta_campaigns || [];
-            const mcTop = topCampaignsWithTotal(mcList, 4, 'TOTAL META ADS', 'meta_campaigns');
+            const mcTop = topCampaignsWithTotal(mcList, 6, 'TOTAL META ADS', 'meta_campaigns');
             mcTbody.innerHTML = mcTop.length === 0
                 ? `<tr><td colspan="5" style="text-align:center;color:var(--gray)">No campaign data synced for this month.</td></tr>`
                 : mcTop.map(c => `<tr${c.isTotal ? ' style="font-weight:800;background:#f8fafc"' : ''}>
@@ -2315,13 +2377,29 @@
 
             const cohortTbody = document.querySelector('#table-cohort tbody');
             const cohortMatrix = data.cohort_matrix || [];
+            const fromShopifyCohorts = data.cohort_source === 'shopify_cohorts';
+            // Shade each cell by its rate against the highest rate in the grid (month 0 of the old
+            // order-based matrix is always 100%, so it's left out of the scale).
+            const cohortMax = Math.max(1, ...cohortMatrix.flatMap(r => (r.months || []).filter((v, i) => v != null && (fromShopifyCohorts || i > 0))));
+            const cohortShade = (v) => {
+                const t = Math.min(1, v / cohortMax);
+                const a = 0.06 + t * 0.84;
+                return { bg: `rgba(31,79,216,${a.toFixed(2)})`, fg: a > 0.5 ? '#fff' : 'var(--text-dark)', hex: shadeHex(a), dark: a > 0.5 };
+            };
+            function shadeHex(a) { const mix = (c) => Math.round(255 + (c - 255) * a).toString(16).padStart(2, '0'); return (mix(31) + mix(79) + mix(216)).toUpperCase(); }
+            if (fromShopifyCohorts) {
+                document.querySelector('#slide-14 .slide-footer > div').textContent = 'Shopify Analytics · Customer cohort analysis';
+                document.querySelector('#table-cohort thead tr').cells[1].textContent = 'New customers';
+            }
             if (cohortMatrix.length === 0) {
                 document.getElementById('table-cohort').parentElement.style.display = 'none';
             } else {
                 cohortTbody.innerHTML = cohortMatrix.map(row => {
                     const cells = [0, 1, 2, 3, 4, 5].map(i => {
                         const v = row.months ? row.months[i] : null;
-                        return `<td style="font-weight:700">${v === null || v === undefined ? '—' : v + '%'}</td>`;
+                        if (v === null || v === undefined) return '<td class="coh" style="color:var(--gray)">—</td>';
+                        const sh = cohortShade(v);
+                        return `<td class="coh" style="background:${sh.bg} !important;color:${sh.fg}">${v}%</td>`;
                     }).join('');
                     return `<tr><td style="font-weight:700">${row.cohort_month}</td><td>${row.cohort_size.toLocaleString()} customers</td>${cells}</tr>`;
                 }).join('');
@@ -2472,6 +2550,11 @@
                 </div>
             `).join('');
 
+            document.getElementById('close-panel').innerHTML = `<h4>What we are working towards next month</h4>` + [
+                [hasStore ? 'Target sales' : 'Target ad revenue', curr(fcRevenue), `${pctLabel(Math.round(growthRate * 1000) / 10)} on ${mLabel}`],
+                ['Ad budget', curr(fcSpend), `${pctLabel(chPct(fcSpend, S.ad_spend))} on ${mLabel}`],
+                [hasStore ? 'Target blended ROAS' : 'Target ROAS', targetRoas.toFixed(2) + 'x', 'Every rupee of ad spend working harder']
+            ].map(([l, v, sub]) => `<div class="close-card"><div class="close-card-l">${l}</div><div class="close-card-v">${v}</div><div class="close-card-s">${sub}</div></div>`).join('');
             const fcTile = (label, value, note) => `<div class="kpi"><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div><div class="kpi-sub"><span>${note}</span></div></div>`;
             document.getElementById('forecast-tiles').innerHTML = [
                 fcTile(hasStore ? 'Target Sales' : 'Target Ad Revenue', curr(fcRevenue), `${pctLabel(Math.round(growthRate * 1000) / 10)} on this month${trailingGrowth < 0.05 ? ' (recovery target)' : ''}`),
@@ -2480,13 +2563,34 @@
                 fcTile(hasStore ? 'Target Blended ROAS' : 'Target ROAS', targetRoas.toFixed(2) + 'x', '5% above this month')
             ].join('');
 
-            // Cover: three headline figures, the work count when the logs have one.
-            const coverStats = [
-                hasStore ? [cFmt(S.store_sales), 'Total sales'] : [cFmt(S.ad_revenue), 'Ad-attributed revenue'],
-                hasStore ? [xFmt(S.blended_roas), 'Blended ROAS'] : [xFmt(S.ad_roas), 'ROAS'],
-                workTotal > 0 ? [nFmt(workTotal), 'Optimisations made'] : [nFmt(hasStore ? S.orders : S.ad_orders), 'Orders']
-            ].filter(([v]) => v !== '—' && v !== '₹0');
-            document.getElementById('cover-stats').innerHTML = coverStats.map(([v, l]) => `<div class="cover-stat"><div class="cover-stat-v">${v}</div><div class="cover-stat-l">${l}</div></div>`).join('');
+            // Cover: the month's headline numbers against last month, and a two-bar sales chart.
+            const prevLabelShort = prev.start ? new Date(prev.start).toLocaleDateString('en-US', { month: 'short' }) : 'Last month';
+            const thisLabelShort = report.period_start ? new Date(report.period_start).toLocaleDateString('en-US', { month: 'short' }) : 'This month';
+            const coverRows = (hasStore ? [
+                ['Total sales', 'store_sales', cFmt, false],
+                ['Orders', 'orders', nFmt, false],
+                ['Customers', 'customers', nFmt, false],
+                ['Average order value', 'aov', cFmt, false],
+                ['Blended ROAS', 'blended_roas', xFmt, false]
+            ] : [
+                ['Ad-attributed revenue', 'ad_revenue', cFmt, false],
+                ['Ad orders', 'ad_orders', nFmt, false],
+                ['Ad spend', 'ad_spend', cFmt, 'neutral'],
+                ['ROAS', 'ad_roas', xFmt, false]
+            ]).filter(([, k]) => S[k] != null && S[k] !== 0).map(([label, k, fmt, lower]) => {
+                const ch = (S[k] != null && PS[k]) ? Math.round((S[k] - PS[k]) / PS[k] * 1000) / 10 : null;
+                const cls = ch == null || lower === 'neutral' ? 'flat' : ch >= 0 ? 'up' : 'down';
+                return { label, value: fmt(S[k]), ch, cls };
+            });
+            const barCur = hasStore ? S.store_sales : S.ad_revenue, barPrev = hasStore ? PS.store_sales : PS.ad_revenue;
+            const barMax = Math.max(barCur || 0, barPrev || 0, 1);
+            document.getElementById('cover-panel').innerHTML = `<h4>${mLabel} at a glance</h4>`
+                + coverRows.map(r => `<div class="cover-row"><div class="cover-row-l">${r.label}</div><div class="cover-row-v">${r.value}</div><div class="cover-pill ${r.cls}">${r.ch == null ? '—' : pctLabel(r.ch)}</div></div>`).join('')
+                + (barPrev ? `<div class="cover-bars">
+                    <div class="cover-bar" style="height:${Math.max(12, barPrev / barMax * 100)}%;background:rgba(255,255,255,0.22)"><b>${cFmt(barPrev)}</b><span>${prevLabelShort}</span></div>
+                    <div class="cover-bar" style="height:${Math.max(12, barCur / barMax * 100)}%;background:linear-gradient(180deg,#3B82F6,#1F4FD8)"><b>${cFmt(barCur)}</b><span>${thisLabelShort}</span></div>
+                </div><div style="height:16px"></div>` : '');
+            const coverStats = coverRows.slice(0, 3).map(r => [r.value, r.label]);
 
             // Leave out every slide that has nothing to show, rather than presenting empty
             // tables, zero cards or placeholder copy to the client.
@@ -2605,7 +2709,7 @@
                         s.addShape('rect', { x: 8.9, y: 0, w: 4.43, h: 0.07, fill: { color: CLR.primary } });
                         s.addShape('rect', { x: 0.4, y: 0.36, w: 0.07, h: 0.55, fill: { color: CLR.primary } });
                         if (group) s.addText(group.toUpperCase(), { x: 0.6, y: 0.26, w: 8.9, h: 0.25, fontSize: 9, bold: true, color: CLR.primary, fontFace: FONT, charSpacing: 1.5 });
-                        s.addText(title, { x: 0.6, y: 0.48, w: 10.5, h: 0.5, fontSize: 21, color: CLR.dark, fontFace: FONT_HD, valign: 'middle' });
+                        s.addText(title, { x: 0.6, y: 0.48, w: 10.2, h: 0.5, fontSize: 21, color: CLR.dark, fontFace: FONT_HD, valign: 'middle', fit: 'shrink' });
                         s.addText([{ text: 'DIGIFYCE', options: { color: CLR.dark } }, { text: '.', options: { color: CLR.primary } }], { x: 10.93, y: 0.48, w: 2, h: 0.5, align: 'right', fontSize: 11, bold: true, fontFace: FONT_HD, charSpacing: 2, valign: 'middle' });
                         s.addShape('line', { x: 0.4, y: 0.98, w: 12.53, h: 0, line: { color: CLR.border, width: 1 } });
                         footer(s, pageNum);
@@ -2907,19 +3011,36 @@
                     cover.background = { color: CLR.dark };
                     cover.addShape('rect', { x: 0, y: 0, w: 8.9, h: 0.09, fill: { color: CLR.primary } });
                     cover.addShape('rect', { x: 8.9, y: 0, w: 4.43, h: 0.09, fill: { color: CLR.teal } });
-                    cover.addShape('ellipse', { x: 9.2, y: -2.4, w: 6.5, h: 6.5, fill: { color: '15306A' } });
+                    cover.addShape('ellipse', { x: 9.6, y: -3.2, w: 6.5, h: 6.5, fill: { color: '12295A' } });
                     cover.addText([{ text: 'DIGIFYCE', options: { color: CLR.white } }, { text: '.', options: { color: '7FA2FF' } }], { x: 0.8, y: 0.7, w: 4, h: 0.4, fontSize: 13, bold: true, fontFace: FONT_HD, charSpacing: 3 });
-                    cover.addText('MONTHLY PERFORMANCE REPORT', { x: 0.8, y: 2.0, w: 9, h: 0.35, fontSize: 11, bold: true, color: '7FA2FF', fontFace: FONT, charSpacing: 3 });
-                    cover.addText(report.brand_name || 'Brand', { x: 0.8, y: 2.4, w: 11.5, h: 1.0, fontSize: 44, color: CLR.white, fontFace: FONT_HD });
-                    cover.addText(mLabel, { x: 0.8, y: 3.4, w: 9, h: 0.5, fontSize: 18, color: 'C7D3EA', fontFace: FONT });
-                    coverStats.forEach(([v, l], i) => {
-                        const x = 0.8 + i * 2.75;
-                        cover.addShape('roundRect', { x, y: 4.35, w: 2.5, h: 1.05, rectRadius: 0.08, fill: { color: '15284A' }, line: { color: '2B4170', width: 0.75 } });
-                        cover.addText(v, { x: x + 0.2, y: 4.45, w: 2.1, h: 0.5, fontSize: 18, color: CLR.white, fontFace: FONT_HD, valign: 'middle' });
-                        cover.addText(l.toUpperCase(), { x: x + 0.2, y: 4.95, w: 2.1, h: 0.3, fontSize: 8, bold: true, color: '9FB0CC', fontFace: FONT, charSpacing: 1 });
+                    cover.addText('MONTHLY PERFORMANCE REPORT', { x: 0.8, y: 2.0, w: 6.2, h: 0.35, fontSize: 11, bold: true, color: '7FA2FF', fontFace: FONT, charSpacing: 3 });
+                    cover.addText(report.brand_name || 'Brand', { x: 0.8, y: 2.4, w: 6.2, h: 1.0, fontSize: 44, color: CLR.white, fontFace: FONT_HD, fit: 'shrink' });
+                    cover.addText(mLabel, { x: 0.8, y: 3.4, w: 6.2, h: 0.5, fontSize: 18, color: 'C7D3EA', fontFace: FONT });
+                    // Right panel: the month's numbers against last month, as on the page.
+                    const px = 7.3, pw = 5.25, py = 1.1, rowH = 0.56;
+                    const ph = 0.6 + coverRows.length * rowH + (barPrev ? 1.9 : 0.1);
+                    cover.addShape('roundRect', { x: px, y: py, w: pw, h: ph, rectRadius: 0.12, fill: { color: '15284A' }, line: { color: '2B4170', width: 0.75 } });
+                    cover.addText(`${mLabel.toUpperCase()} AT A GLANCE`, { x: px + 0.3, y: py + 0.2, w: pw - 0.6, h: 0.3, fontSize: 9, bold: true, color: '7FA2FF', fontFace: FONT, charSpacing: 2 });
+                    coverRows.forEach((r, i) => {
+                        const ry = py + 0.6 + i * rowH;
+                        if (i) cover.addShape('line', { x: px + 0.3, y: ry, w: pw - 0.6, h: 0, line: { color: '2B4170', width: 0.5 } });
+                        cover.addText(r.label, { x: px + 0.3, y: ry, w: 2.2, h: rowH, fontSize: 10.5, color: 'C7D3EA', fontFace: FONT, valign: 'middle' });
+                        cover.addText(r.value, { x: px + 2.4, y: ry, w: 1.75, h: rowH, fontSize: 16, color: CLR.white, fontFace: FONT_HD, valign: 'middle', align: 'right' });
+                        const pill = r.cls === 'up' ? ['1E4D4A', '6EE7B7'] : r.cls === 'down' ? ['4A3329', 'FDBA74'] : ['2B3A57', 'C7D3EA'];
+                        cover.addShape('roundRect', { x: px + 4.3, y: ry + 0.15, w: 0.72, h: 0.26, rectRadius: 0.13, fill: { color: pill[0] }, line: { type: 'none' } });
+                        cover.addText(r.ch == null ? '—' : pctText(r.ch), { x: px + 4.3, y: ry + 0.15, w: 0.72, h: 0.26, fontSize: 8, bold: true, color: pill[1], fontFace: FONT, align: 'center', valign: 'middle', margin: 0 });
                     });
-                    cover.addText('Prepared by the Digifyce performance team   ·   agent@digifyce.in   ·   platform.digifyce.in', { x: 0.8, y: 6.45, w: 11.73, h: 0.35, fontSize: 10.5, color: '9FB0CC', fontFace: FONT });
-                    cover.addText('Confidential @ Digifyce', { x: 0.8, y: 6.95, w: 11.73, h: 0.3, align: 'center', fontSize: 9, bold: true, color: CLR.white, fontFace: FONT });
+                    if (barPrev) {
+                        const by0 = py + 0.6 + coverRows.length * rowH + 0.25, bh = 1.15, bw = 1.6;
+                        [[barPrev, prevLabelShort, '3A4F78'], [barCur, thisLabelShort, CLR.primary]].forEach(([v, l, c], i) => {
+                            const h = Math.max(0.12, v / barMax * bh), bx = px + 0.7 + i * (bw + 0.65), byy = by0 + 0.25 + (bh - h);
+                            cover.addShape('rect', { x: bx, y: byy, w: bw, h, fill: { color: c } });
+                            cover.addText(cFmt(v), { x: bx - 0.2, y: byy - 0.27, w: bw + 0.4, h: 0.25, fontSize: 9, bold: true, color: CLR.white, fontFace: FONT, align: 'center' });
+                            cover.addText(l.toUpperCase(), { x: bx - 0.2, y: by0 + 0.27 + bh, w: bw + 0.4, h: 0.22, fontSize: 7.5, bold: true, color: '9FB0CC', fontFace: FONT, align: 'center', charSpacing: 1 });
+                        });
+                    }
+                    cover.addText('Prepared by the Digifyce performance team\nagent@digifyce.in   ·   platform.digifyce.in', { x: 0.8, y: 4.2, w: 6.2, h: 0.6, fontSize: 10.5, color: '9FB0CC', fontFace: FONT, valign: 'top' });
+                    cover.addText('Confidential @ Digifyce', { x: 4.92, y: 6.95, w: 3.5, h: 0.3, align: 'center', fontSize: 9, bold: true, color: CLR.white, fontFace: FONT });
 
                     // Slide 2: Executive Summary — the combined Shopify + Meta + Google numbers
                     const s2 = baseSlide(pg(), 'Executive Summary', 'The Month at a Glance');
@@ -2961,7 +3082,7 @@
                         : td.classList.contains('trend-down') ? { color: CLR.red, bold: true, fill: { color: CLR.redBg } }
                         : td.classList.contains('trend-flat') ? { color: CLR.blue, bold: true, fill: { color: CLR.blueBg } } : null;
                     tableSlide(pg(), `${prevMLabel} vs ${mLabel}`, 'Month-over-Month Comparison',
-                        ['Metric', 'Last Month', 'This Month', 'Change', 'Why It Changed'],
+                        ['Metric', 'Last Month', 'This Month', 'Change', 'Why It Changed'].slice(0, document.querySelectorAll('#table-comparison thead th').length),
                         momTrs.map(tr => [...tr.cells].map(td => td.textContent.trim() || '—')),
                         { cellStyle: (ri, ci) => ci === 3 ? trendStyle(momTrs[ri].cells[3]) : null });
 
@@ -2970,7 +3091,7 @@
                         const sw = baseSlide(pg(), 'Behind the Numbers', 'Work Delivered This Month');
                         const hasNotes = workNotes.length > 0 || !!nextFocus;
                         const tilesW = hasNotes ? 7.9 : 12.53;
-                        if (workTiles.length) statTiles(sw, workTiles.map((t, i) => ({ label: t.l, value: nFmt(t.v), note: t.s, accent: i === 0 ? CLR.teal : CLR.primary })), 0.4, 1.25, tilesW, 2);
+                        if (workTiles.length) statTiles(sw, workTiles.map(t => ({ label: t.l, value: nFmt(t.v), note: t.s, accent: CLR.primary })), 0.4, 1.25, tilesW, 2);
                         if (hasNotes) {
                             const nx = workTiles.length ? 8.6 : 0.4, nw = 13.33 - 0.4 - nx;
                             accentBox(sw, nx, 1.25, nw, 5.3, CLR.teal, 'left');
@@ -3035,8 +3156,8 @@
 
                     // Slide 5: Product×Region
                     if (kept('slide-5')) tableSlide(pg(), 'Sales & Shipping Analysis Cross-Reference', 'Product Performance by Region',
-                        ['Rank', 'Product', 'Primary Region', 'Revenue Share', 'Performance Driver'],
-                        products.map((p, i) => [`#${i + 1}`, p.name, p.primary_region || '—', (p.revenue_share || 0) + '%', productDrivers[p.name] || '—']),
+                        ['Rank', 'Product', 'Primary Region', 'Revenue Share', ...(hasDrivers ? ['Performance Driver'] : [])],
+                        products.map((p, i) => [`#${i + 1}`, p.name, p.primary_region || '—', (p.revenue_share || 0) + '%', ...(hasDrivers ? [productDrivers[p.name] || '—'] : [])]),
                         {
                             emptyMsg: 'No Shopify product sales aggregated.',
                             cellStyle: (ri, ci) => ci === 3 ? { color: CLR.green, bold: true } : null,
@@ -3047,7 +3168,7 @@
                     // channels server-side — see the matching note in bindReportData's slide 6
                     // section)
                     if (kept('slide-6')) tableSlide(pg(), 'Revenue Origins & Channels', 'Attribution Map',
-                        ['Channel', 'Type', 'Orders', 'Net Sales', 'Share of Sales'],
+                        ['Channel', 'Type', 'Orders', (data.shopify_attribution || {}).source === 'shopify_analytics' ? 'Sales' : 'Net Sales', 'Share of Sales'],
                         utmRows.map(r => [r.channel, attType(r), nFmt(r.orders), curr(r.revenue), (attTotalRevenue > 0 ? (r.revenue / attTotalRevenue * 100).toFixed(1) : '0.0') + '%']),
                         { calloutText: document.getElementById('attribution-split-callout').textContent });
 
@@ -3125,11 +3246,18 @@
                         { text: 'Returning Revenue: ', options: { bold: true, color: CLR.dark, fontSize: 10 } },
                         { text: `Returning customers placed ${repRate} of the month's orders, worth an estimated ${curr(repeatRev)} at an average order value of ${curr(shopifyAov)}.\n\n`, options: { color: CLR.mid, fontSize: 10, breakLine: true } },
                         { text: 'Cohort Trend: ', options: { bold: true, color: CLR.dark, fontSize: 10 } },
-                        { text: cohortMatrix.length ? 'The table shows the share of each month\'s new customers who came back to buy again in the months after.' : 'Repeat-purchase curves by acquisition month appear here as order history builds up.', options: { color: CLR.mid, fontSize: 10, breakLine: true } }
+                        { text: cohortMatrix.length ? (fromShopifyCohorts ? 'Each row is one month\'s new customers; each cell is the share of them who ordered again that many months later (month 0 is a second order in the same month). Darker cells mean more customers came back.' : 'The table shows the share of each month\'s new customers who came back to buy again in the months after.') : 'Repeat-purchase curves by acquisition month appear here as order history builds up.', options: { color: CLR.mid, fontSize: 10, breakLine: true } }
                     ]);
                     if (cohortMatrix.length) {
-                        renderTable(s14, 6.3, 1.2, 6.63, ['Cohort', 'Size', 'Mo 0', 'Mo 1', 'Mo 2', 'Mo 3', 'Mo 4', 'Mo 5'],
-                            cohortMatrix.map(row => [row.cohort_month, row.cohort_size.toLocaleString(), ...[0, 1, 2, 3, 4, 5].map(i => { const v = row.months ? row.months[i] : null; return (v === null || v === undefined) ? '—' : v + '%'; })]));
+                        renderTable(s14, 6.3, 1.2, 6.63, ['Cohort', fromShopifyCohorts ? 'New cust.' : 'Size', 'Mo 0', 'Mo 1', 'Mo 2', 'Mo 3', 'Mo 4', 'Mo 5'],
+                            cohortMatrix.map(row => [row.cohort_month, row.cohort_size.toLocaleString(), ...[0, 1, 2, 3, 4, 5].map(i => { const v = row.months ? row.months[i] : null; return (v === null || v === undefined) ? '—' : v + '%'; })]),
+                            (ri, ci) => {
+                                if (ci < 2) return null;
+                                const v = cohortMatrix[ri].months ? cohortMatrix[ri].months[ci - 2] : null;
+                                if (v == null || (!fromShopifyCohorts && ci === 2)) return null;
+                                const sh = cohortShade(v);
+                                return { fill: { color: sh.hex }, color: sh.dark ? CLR.white : CLR.dark, bold: true, align: 'center' };
+                            });
                     }
                     }
 
@@ -3183,35 +3311,36 @@
                     ], 6.3, 1.2, 6.63, 2);
                     }
 
-                    // Slide 21: Closing
+                    // Slide 21: Closing — same layout as the page
                     const closing = pptx.addSlide();
-                    closing.background = { color: CLR.white };
-                    const sidebarW = 3.9;
-                    closing.addShape('rect', { x: 0, y: 0, w: sidebarW, h: 7.5, fill: { color: CLR.dark } });
-                    closing.addShape('rect', { x: 0, y: 0, w: sidebarW, h: 0.07, fill: { color: CLR.primary } });
-                    closing.addText([{ text: 'DIGI', options: { color: CLR.white, bold: true } }, { text: 'FYCE', options: { color: '60A5FA', bold: true } }], { x: 0.4, y: 0.5, w: 3.1, h: 0.5, fontSize: 20, fontFace: FONT });
-                    closing.addShape('rect', { x: 0.4, y: 1.05, w: 0.55, h: 0.045, fill: { color: CLR.primary } });
-                    closing.addText('Accelerating\nDigital Growth', { x: 0.4, y: 3.0, w: 3.1, h: 1.15, fontSize: 21, bold: true, color: CLR.white, fontFace: FONT });
-                    closing.addText('Data-driven performance campaigns, automations, and strategic marketing intelligence.', { x: 0.4, y: 4.25, w: 3.1, h: 0.9, fontSize: 10.5, color: 'CBD5E1', fontFace: FONT });
-                    closing.addText('Digifyce Agency Partner', { x: 0.4, y: 6.9, w: 3.1, h: 0.4, fontSize: 9.5, color: '94A3B8', fontFace: FONT });
-                    const rx = sidebarW + 0.5;
-                    closing.addText('CLOSING REMARKS', { x: rx, y: 0.6, w: 8, h: 0.3, fontSize: 10, bold: true, color: CLR.mid, fontFace: FONT });
-                    closing.addText('Thank you', { x: rx, y: 0.92, w: 8, h: 0.8, fontSize: 32, bold: true, color: CLR.dark, fontFace: FONT });
-                    closing.addText('Questions about this report? Your Digifyce account team is happy to walk through it.', { x: rx, y: 1.7, w: 8, h: 0.4, fontSize: 14, color: CLR.mid, fontFace: FONT });
-                    const contactCards = [
-                        { title: 'ACCOUNT TEAM', lines: ['Email: agent@digifyce.in', 'Portal: platform.digifyce.in'], accent: CLR.dark },
-                        { title: 'SUPPORT DESK', lines: ['Help: support@digifyce.in', 'Ops: ops@digifyce.in'], accent: CLR.primary }
-                    ];
-                    const ccY = 3.2, ccW = 4.0, ccH = 1.3, ccGap = 0.3;
-                    contactCards.forEach((c, i) => {
-                        const x = rx + i * (ccW + ccGap);
-                        accentBox(closing, x, ccY, ccW, ccH, c.accent, 'left');
-                        closing.addText(c.title, { x: x + 0.25, y: ccY + 0.15, w: ccW - 0.5, h: 0.3, fontSize: 10, bold: true, color: CLR.dark, fontFace: FONT });
-                        closing.addText(c.lines.join('\n'), { x: x + 0.25, y: ccY + 0.48, w: ccW - 0.5, h: ccH - 0.6, fontSize: 9.5, color: CLR.mid, fontFace: FONT, valign: 'top' });
+                    closing.background = { color: CLR.dark };
+                    closing.addShape('rect', { x: 0, y: 0, w: 8.9, h: 0.09, fill: { color: CLR.primary } });
+                    closing.addShape('rect', { x: 8.9, y: 0, w: 4.43, h: 0.09, fill: { color: CLR.teal } });
+                    closing.addShape('ellipse', { x: 9.6, y: -3.2, w: 6.5, h: 6.5, fill: { color: '12295A' } });
+                    closing.addText([{ text: 'DIGIFYCE', options: { color: CLR.white } }, { text: '.', options: { color: '7FA2FF' } }], { x: 0.8, y: 0.7, w: 4, h: 0.4, fontSize: 13, bold: true, fontFace: FONT_HD, charSpacing: 3 });
+                    closing.addText('Thank you', { x: 0.8, y: 2.2, w: 6, h: 1.0, fontSize: 46, color: CLR.white, fontFace: FONT_HD });
+                    closing.addText("We are already at work on next month's plan. Your Digifyce account team is happy to walk you through any part of this report.", { x: 0.8, y: 3.25, w: 5.6, h: 1.0, fontSize: 14, color: 'C7D3EA', fontFace: FONT, valign: 'top', lineSpacingMultiple: 1.2 });
+                    [['ACCOUNT TEAM', 'agent@digifyce.in'], ['SUPPORT', 'support@digifyce.in'], ['PORTAL', 'platform.digifyce.in']].forEach(([t, v], i) => {
+                        const x = 0.8 + i * 2.0;
+                        closing.addShape('roundRect', { x, y: 4.65, w: 1.85, h: 0.72, rectRadius: 0.08, fill: { type: 'none' }, line: { color: '2B4170', width: 0.75 } });
+                        closing.addText([{ text: t, options: { fontSize: 7.5, bold: true, color: '7FA2FF', charSpacing: 1, breakLine: true } }, { text: v, options: { fontSize: 9, color: 'C7D3EA' } }], { x: x + 0.12, y: 4.65, w: 1.7, h: 0.72, fontFace: FONT, valign: 'middle', margin: 0 });
                     });
-                    closing.addShape('line', { x: rx, y: 6.95, w: 8.4, h: 0, line: { color: CLR.border, width: 0.75 } });
-                    closing.addText(`${report.brand_name || 'Brand'} Monthly Analysis — ${mLabel}`, { x: rx, y: 7.02, w: 5, h: 0.3, fontSize: 9, color: CLR.mid, fontFace: FONT });
-                    closing.addText('Confidential @ Digifyce', { x: rx + 3.4, y: 7.02, w: 5, h: 0.3, align: 'right', fontSize: 9, color: CLR.mid, fontFace: FONT });
+                    closing.addText('WHAT WE ARE WORKING TOWARDS NEXT MONTH', { x: 7.3, y: 1.55, w: 5.3, h: 0.3, fontSize: 9, bold: true, color: '7FA2FF', fontFace: FONT, charSpacing: 2 });
+                    [
+                        [hasStore ? 'TARGET SALES' : 'TARGET AD REVENUE', curr(fcRevenue), `${pctText(Math.round(growthRate * 1000) / 10)} on ${mLabel}`],
+                        ['AD BUDGET', curr(fcSpend), `${pctText(chPct(fcSpend, S.ad_spend))} on ${mLabel}`],
+                        [hasStore ? 'TARGET BLENDED ROAS' : 'TARGET ROAS', targetRoas.toFixed(2) + 'x', 'Every rupee of ad spend working harder']
+                    ].forEach(([l, v, sub], i) => {
+                        const y = 2.0 + i * 1.32;
+                        closing.addShape('roundRect', { x: 7.3, y, w: 5.25, h: 1.15, rectRadius: 0.1, fill: { color: '15284A' }, line: { color: '2B4170', width: 0.75 } });
+                        closing.addShape('rect', { x: 7.3, y: y + 0.08, w: 0.06, h: 0.99, fill: { color: CLR.teal } });
+                        closing.addText(l, { x: 7.55, y: y + 0.12, w: 4.8, h: 0.25, fontSize: 8, bold: true, color: '9FB0CC', fontFace: FONT, charSpacing: 1 });
+                        closing.addText(v, { x: 7.55, y: y + 0.37, w: 4.8, h: 0.42, fontSize: 20, color: CLR.white, fontFace: FONT_HD });
+                        closing.addText(sub, { x: 7.55, y: y + 0.78, w: 4.8, h: 0.25, fontSize: 9, color: 'C7D3EA', fontFace: FONT });
+                    });
+                    closing.addShape('line', { x: 0.8, y: 6.85, w: 11.73, h: 0, line: { color: '2B4170', width: 0.75 } });
+                    closing.addText('Digifyce Agency Partner', { x: 0.8, y: 6.95, w: 4, h: 0.3, fontSize: 9, color: '9FB0CC', fontFace: FONT });
+                    closing.addText('Confidential @ Digifyce', { x: 4.92, y: 6.95, w: 3.5, h: 0.3, align: 'center', fontSize: 9, bold: true, color: CLR.white, fontFace: FONT });
 
                     const safeBrand = (report.brand_name || 'Brand').replace(/[^a-z0-9]+/gi, '_');
                     await pptx.writeFile({ fileName: `${safeBrand}_Monthly_Report_${report.period_start || ''}.pptx` });

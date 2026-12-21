@@ -1668,6 +1668,35 @@ foreach ($dates as $date) {
     }
 }
 
+// ── SHOPIFY'S OWN REPORTS: attribution, store funnel, customer cohorts ──
+// The numbers the brand sees in its Shopify admin. Each replaces our own working of the same
+// thing only when Shopify answers; otherwise the order-based figures above stay.
+$shopifyFunnel = null;
+if (!$dailyOnly && $shopifyToken !== '' && !empty($sub)) {
+    $qa = shopifyQlAttribution($sub, $shopifyToken, $startDate, $endDate);
+    if (!isset($qa['error']) && $qa['rows']) {
+        $metaNames = array_merge(array_column($metaCampaigns, 'name'), array_column($metaCreatives, 'name'));
+        $mapped = shopifyAttributionChannels($qa['rows'], $metaNames);
+        $shopifyCampaigns = $mapped['channels'];
+        $shopifyAttributionMeta = [
+            'model' => 'last non-direct click',
+            'source' => 'shopify_analytics',
+            'basis' => 'total sales, as Shopify reports them',
+            'orders' => array_sum(array_column($shopifyCampaigns, 'orders')),
+            'revenue' => round(array_sum(array_column($shopifyCampaigns, 'revenue')), 2),
+            'meta_folded_orders' => $mapped['meta_folded']['orders'],
+            'meta_folded_revenue' => round($mapped['meta_folded']['sales'], 2),
+        ];
+    } elseif (isset($qa['error'])) {
+        $syncWarnings[] = "Shopify's attribution report did not load ({$qa['error']}), so the attribution slide uses each order's customer journey instead.";
+    }
+    $qf = shopifyQlFunnel($sub, $shopifyToken, $startDate, $endDate);
+    if (!isset($qf['error'])) $shopifyFunnel = $qf;
+    $qc = shopifyQlCohorts($sub, $shopifyToken, $endDate);
+    if (!isset($qc['error'])) $cohortMatrix = $qc['rows'];
+    else $syncWarnings[] = "Shopify's cohort report did not load ({$qc['error']}), so the retention slide uses order history instead.";
+}
+
 // ── COMPILE METADATA PACKAGE FOR MONTHLY REPORTS CREATOR ──
 // Surface anything that silently degraded to empty/partial data instead of leaving the caller
 // to guess why a source came back thin: the shared-Google-OAuth gate (set earlier), plus any
@@ -1704,6 +1733,8 @@ $outData = [
     'shopify_campaigns' => $shopifyCampaigns,
     'shopify_attribution' => $shopifyAttributionMeta,
     'work_log' => $workLog,
+    'shopify_funnel' => $shopifyFunnel,
+    'cohort_source' => isset($qc) && !isset($qc['error']) ? 'shopify_cohorts' : 'orders',
     'cohort_matrix' => $cohortMatrix
 ];
 

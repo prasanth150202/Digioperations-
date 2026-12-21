@@ -651,7 +651,10 @@ function monthlyNarrative(string $brandName, string $startDate, string $endDate,
             $userMsg .= "\n";
         }
 
-        if (!empty($reportData['ga4_funnel']) && !empty($reportData['ga4_funnel']['session_start'])) {
+        if (!empty($reportData['shopify_funnel']['sessions'])) {
+            $f = $reportData['shopify_funnel'];
+            $userMsg .= "Store funnel (Shopify, sessions reaching each step): Sessions {$f['sessions']}, Added to cart {$f['cart']}, Reached checkout {$f['checkout']}, Completed checkout {$f['purchase']}.\n\n";
+        } elseif (!empty($reportData['ga4_funnel']) && !empty($reportData['ga4_funnel']['session_start'])) {
             $f = $reportData['ga4_funnel'];
             $unit = ($f['basis'] ?? '') === 'sessions' ? 'sessions reaching each step' : 'event counts';
             $userMsg .= "Conversion Funnel (GA4, {$unit}): Sessions {$f['session_start']}, Product views " . ($f['view_item'] ?? 'n/a') . ", Add to cart {$f['add_to_cart']}, Checkout started {$f['begin_checkout']}, Purchases " . ($f['purchase'] ?? 'n/a') . ".";
@@ -1108,6 +1111,8 @@ if ($method === 'POST' && $action === 'create') {
         $reportData['shopify_locations'] = $apiSyncData['shopify_locations'] ?? [];
         $reportData['shopify_campaigns'] = $apiSyncData['shopify_campaigns'] ?? [];
         $reportData['cohort_matrix'] = $apiSyncData['cohort_matrix'] ?? [];
+        $reportData['cohort_source'] = $apiSyncData['cohort_source'] ?? 'orders';
+        $reportData['shopify_funnel'] = $apiSyncData['shopify_funnel'] ?? null;
     }
 
     // ── AI NARRATIVE GENERATION ──
