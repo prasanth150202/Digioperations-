@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/ai.php';
+require_once __DIR__ . '/shopify_ql.php';
 
 $user = requireAuth();
 if ($user['role'] !== 'superadmin' && !in_array('reports', $user['pages']) && !in_array('monthly_reports', $user['pages'])) {
@@ -742,8 +743,14 @@ if ($method === 'GET' && $action === 'range_stats') {
         // Daily rows can't give this (someone ordering on two days would count twice), so it comes
         // from the order ledger the sync keeps.
         if (isset($out[$side]['channels']['shopify'])) {
-            $row = dbGet('SELECT COUNT(DISTINCT shopify_customer_id) c FROM shopify_customer_orders WHERE brand_id=? AND order_date BETWEEN ? AND ?', [$brand['id'], $s, $e]);
-            $out[$side]['channels']['shopify']['customers'] = (int)($row['c'] ?? 0);
+            // Shopify's own count when the token can read Analytics; otherwise the order ledger.
+            $creds = brandShopifyCreds($brand['id']);
+            $qlCustomers = $creds ? shopifyCustomersFromQL($creds['sub'], $creds['token'], $s, $e) : null;
+            if ($qlCustomers === null) {
+                $row = dbGet('SELECT COUNT(DISTINCT shopify_customer_id) c FROM shopify_customer_orders WHERE brand_id=? AND order_date BETWEEN ? AND ?', [$brand['id'], $s, $e]);
+                $qlCustomers = (int)($row['c'] ?? 0);
+            }
+            $out[$side]['channels']['shopify']['customers'] = $qlCustomers;
         }
     }
     json_out($out);

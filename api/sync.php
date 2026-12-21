@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/shopify_ql.php';
 ini_set('memory_limit', '512M');
 set_time_limit(240);
 
@@ -385,7 +386,7 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
     $sub = $int['shopify_subdomain'];
     // Only the fields read below — a full order payload is ~10 KB, so a month of orders was
     // tens of MB. mode=daily leaves out the product / region / attribution fields too.
-    $orderFields = 'id,created_at,cancelled_at,subtotal_price,customer'
+    $orderFields = 'id,created_at,cancelled_at,subtotal_price,total_price,customer'
         . ($dailyOnly ? '' : ',line_items,shipping_address,billing_address,landing_site,referring_site');
     $url = "https://{$sub}.myshopify.com/admin/api/2025-01/orders.json?status=any&fields={$orderFields}&created_at_min={$startDate}T00:00:00%2B05:30&created_at_max={$endDate}T23:59:59%2B05:30&limit=250";
     
@@ -412,9 +413,13 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
         
         if ($status !== 200) {
             if (php_sapi_name() === 'cli') echo "Shopify sync failed: " . $resp . "\n";
+            $errMsg = json_decode((string)$resp, true)['errors'] ?? '';
+            if (is_array($errMsg)) $errMsg = json_encode($errMsg);
+            $syncWarnings[] = "Shopify refused the order request (HTTP {$status}" . ($errMsg !== '' ? ': ' . substr((string)$errMsg, 0, 120) : '') . ')'
+                . ($orders ? ' partway through, so some orders are missing' : '') . '. Website sales and orders were not fully updated.';
             break;
         }
-        
+
         $data = json_decode($resp, true);
         $orders = array_merge($orders, $data['orders'] ?? []);
         
@@ -425,52 +430,75 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
         }
     }
     
-    // Each customer's first-ever order id, so "new customers" matches Shopify's own definition
-    // (first order falls in the period). The REST order payload can't tell us this: 2025-01 no
-    // longer returns customer.orders_count, which left only a "customer account created this
-    // month" guess. One GraphQL call resolves 100 customers; they run 10 at a time (each costs
-    // ~4 of Shopify's 2000-point GraphQL budget, so this stays far inside the rate limit).
+    // Shopify's own analytics (ShopifyQL) first: exact Total sales and new customers per day, as
+    // the store's dashboard shows them. Needs the token's read_reports scope; without it we fall
+    // back to rebuilding both from orders below.
+    $qlDaily = shopifyDailyFromQL($sub, $shopifyToken, $startDate, $endDate);
+    $useQL = isset($qlDaily['days']);
+
+    // Fallback for new customers: each customer's first-ever order id (Shopify's definition: the
+    // first order falls in the period). One GraphQL call resolves 100 customers; they run 10 at a
+    // time (each costs ~4 of Shopify's 2000-point GraphQL budget).
     $firstOrderIdByCustomer = [];
-    $custIds = array_values(array_unique(array_filter(array_map(fn($o) => $o['customer']['id'] ?? null, $orders))));
+    $newCustLookupFailed = false;
+    $custIds = $useQL ? [] : array_values(array_unique(array_filter(array_map(fn($o) => $o['customer']['id'] ?? null, $orders))));
+    $lookupChunk = function (array $chunk) use ($sub, $shopifyToken) {
+        $ch = curl_init("https://{$sub}.myshopify.com/admin/api/2025-01/graphql.json");
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ["X-Shopify-Access-Token: {$shopifyToken}", "Content-Type: application/json"]);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode([
+            'query' => 'query($ids:[ID!]!){ nodes(ids:$ids){ ... on Customer { legacyResourceId orders(first:1, sortKey:CREATED_AT){ nodes{ legacyResourceId } } } } }',
+            'variables' => ['ids' => array_map(fn($c) => "gid://shopify/Customer/{$c}", $chunk)],
+        ]));
+        return $ch;
+    };
+    $readChunk = function (?array $gql) use (&$firstOrderIdByCustomer): bool {
+        if (!empty($gql['errors']) || !isset($gql['data']['nodes'])) return false;
+        foreach ($gql['data']['nodes'] as $node) {
+            $first = $node['orders']['nodes'][0]['legacyResourceId'] ?? null;
+            if (!empty($node['legacyResourceId']) && $first) $firstOrderIdByCustomer[(string)$node['legacyResourceId']] = (string)$first;
+        }
+        return true;
+    };
+    $failedChunks = [];
     foreach (array_chunk(array_chunk($custIds, 100), 10) as $wave) {
         $mh = curl_multi_init();
         $handles = [];
-        foreach ($wave as $chunk) {
-            $ch = curl_init("https://{$sub}.myshopify.com/admin/api/2025-01/graphql.json");
-            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($ch, CURLOPT_TIMEOUT, 30);
-            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
-            curl_setopt($ch, CURLOPT_POST, true);
-            curl_setopt($ch, CURLOPT_HTTPHEADER, ["X-Shopify-Access-Token: {$shopifyToken}", "Content-Type: application/json"]);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode([
-                'query' => 'query($ids:[ID!]!){ nodes(ids:$ids){ ... on Customer { legacyResourceId orders(first:1, sortKey:CREATED_AT){ nodes{ legacyResourceId } } } } }',
-                'variables' => ['ids' => array_map(fn($c) => "gid://shopify/Customer/{$c}", $chunk)],
-            ]));
+        foreach ($wave as $i => $chunk) {
+            $ch = $lookupChunk($chunk);
             curl_multi_add_handle($mh, $ch);
-            $handles[] = $ch;
+            $handles[$i] = $ch;
         }
         do {
             curl_multi_exec($mh, $running);
             curl_multi_select($mh, 1.0);
         } while ($running > 0);
-
-        foreach ($handles as $ch) {
-            $gql = json_decode((string)curl_multi_getcontent($ch), true);
+        foreach ($handles as $i => $ch) {
+            $ok = $readChunk(json_decode((string)curl_multi_getcontent($ch), true));
             curl_multi_remove_handle($mh, $ch);
             curl_close($ch);
-            if ($firstOrderIdByCustomer === null) continue;
-            if (!empty($gql['errors']) || !isset($gql['data']['nodes'])) {
-                $firstOrderIdByCustomer = null;
-                $syncWarnings[] = 'Shopify new-customer lookup failed (' . ($gql['errors'][0]['message'] ?? 'no response') . '), so new customers are estimated from account creation dates and may not match Shopify.';
-                continue;
-            }
-            foreach ($gql['data']['nodes'] as $node) {
-                $first = $node['orders']['nodes'][0]['legacyResourceId'] ?? null;
-                if (!empty($node['legacyResourceId']) && $first) $firstOrderIdByCustomer[(string)$node['legacyResourceId']] = (string)$first;
-            }
+            if (!$ok) $failedChunks[] = $wave[$i];
         }
         curl_multi_close($mh);
-        if ($firstOrderIdByCustomer === null) break;
+    }
+    // One slower retry for any batch that failed (usually Shopify's rate limit). If it still fails,
+    // say so rather than guessing: a guess was what made last week's count disagree with Shopify.
+    $lastLookupError = '';
+    foreach ($failedChunks as $chunk) {
+        sleep(1);
+        $ch = $lookupChunk($chunk);
+        $gql = json_decode((string)curl_exec($ch), true);
+        curl_close($ch);
+        if (!$readChunk($gql)) {
+            $newCustLookupFailed = true;
+            $lastLookupError = (string)($gql['errors'][0]['message'] ?? 'no response');
+        }
+    }
+    if ($newCustLookupFailed) {
+        $syncWarnings[] = "Shopify did not say which customers were new for some orders ({$lastLookupError}), so new customers may be under-counted. Pull again in a minute.";
     }
 
     // Group Shopify orders by date (Kolkata offset time)
@@ -486,6 +514,14 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
     // flush) per order.
     db()->beginTransaction();
     foreach ($orders as $order) {
+        $date = substr($order['created_at'], 0, 10);
+        if (!isset($shopifyDaily[$date])) {
+            $shopifyDaily[$date] = ['sales' => 0, 'orders' => 0, 'new_cust' => 0];
+        }
+        // Orders placed, as Shopify counts them: a cancelled order still counts on the day it was
+        // placed (its money is taken back on the cancel date, in Total sales below).
+        $shopifyDaily[$date]['orders'] += 1;
+
         if (!empty($order['cancelled_at'])) {
             // Cancelled since an earlier sync: drop it from the ledger, which the report's
             // "customers who ordered" count is taken from.
@@ -495,26 +531,14 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
             continue;
         }
 
-        $date = substr($order['created_at'], 0, 10);
-        if (!isset($shopifyDaily[$date])) {
-            $shopifyDaily[$date] = ['sales' => 0, 'orders' => 0, 'new_cust' => 0];
-        }
-        
         $subtotal = (float)($order['subtotal_price'] ?? 0.0);
-        $shopifyDaily[$date]['sales'] += $subtotal;
-        $shopifyDaily[$date]['orders'] += 1;
         
         // Track customer acquisition: a new customer is counted on the day of their first-ever order
         if (!empty($order['customer'])) {
             $cid = (string)$order['customer']['id'];
-            if ($firstOrderIdByCustomer !== null) {
-                $isNew = ($firstOrderIdByCustomer[$cid] ?? null) === (string)$order['id'];
-            } elseif (!isset($seenCustomers[$cid])) {
-                // Fallback when the GraphQL lookup failed — the old estimate
-                $isNew = !empty($order['customer']['created_at']) && substr($order['customer']['created_at'], 0, 7) === substr($order['created_at'], 0, 7);
-            } else {
-                $isNew = false;
-            }
+            // New = this is the customer's first-ever order (Shopify's definition). When ShopifyQL
+            // worked, its own daily count replaces these after the loop.
+            $isNew = ($firstOrderIdByCustomer[$cid] ?? null) === (string)$order['id'];
             $seenCustomers[$cid] = true;
             if ($isNew) {
                 $shopifyDaily[$date]['new_cust'] += 1;
@@ -590,6 +614,49 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
         $utmAgg[$channel]['revenue'] += $subtotal;
     }
     if (db()->inTransaction()) db()->commit();
+
+    // ── Website sales = Shopify "Total sales" ──
+    // Products after discounts, plus shipping and tax, minus cancellations and returns on the day
+    // they happen — the number on the store's own Analytics page. (This used to add up each
+    // order's subtotal, which matched no Shopify figure.)
+    if ($useQL) {
+        foreach ($qlDaily['days'] as $d => $v) {
+            if (!isset($shopifyDaily[$d])) $shopifyDaily[$d] = ['sales' => 0, 'orders' => 0, 'new_cust' => 0];
+            $shopifyDaily[$d]['sales'] = $v['sales'];
+            $shopifyDaily[$d]['new_cust'] = $v['new_cust'];
+        }
+    } else {
+        // No read_reports scope: rebuild Total sales from orders. Returns and cancellations of
+        // orders placed before the range still count on their own day, so also fetch every order
+        // that changed in the range.
+        $changed = [];
+        $cUrl = "https://{$sub}.myshopify.com/admin/api/2025-01/orders.json?status=any&fields=id,cancelled_at,total_price,refunds&updated_at_min={$startDate}T00:00:00%2B05:30&limit=250";
+        while ($cUrl) {
+            $ch = curl_init($cUrl);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, ["X-Shopify-Access-Token: {$shopifyToken}"]);
+            $cHead = '';
+            curl_setopt($ch, CURLOPT_HEADERFUNCTION, function ($ch, $h) use (&$cHead) { $cHead .= $h; return strlen($h); });
+            $cResp = curl_exec($ch);
+            $cStatus = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($cStatus !== 200) {
+                $syncWarnings[] = "Shopify refused the returns request (HTTP {$cStatus}), so this week's returns and cancellations are not taken off website sales.";
+                break;
+            }
+            $changed = array_merge($changed, json_decode((string)$cResp, true)['orders'] ?? []);
+            $cUrl = preg_match('/<([^>]+)>;\s*rel="next"/', $cHead, $m) ? $m[1] : null;
+        }
+        $rebuilt = shopifyDailySalesFromOrders($orders, $changed, $startDate, $endDate);
+        foreach ($shopifyDaily as $d => &$row) $row['sales'] = $rebuilt[$d] ?? 0;
+        unset($row);
+        foreach ($rebuilt as $d => $v) {
+            if (!isset($shopifyDaily[$d])) $shopifyDaily[$d] = ['sales' => $v, 'orders' => 0, 'new_cust' => 0];
+        }
+        $syncWarnings[] = "Website sales were worked out from Shopify orders because this store's access token can't read Shopify Analytics ({$qlDaily['error']}). Add the read_reports permission to the token so figures match the Shopify dashboard exactly.";
+    }
 
     // Sort and slice top products, then attach each product's primary shipping region
     // (Product×Region cross-reference) and its share of total product revenue.
@@ -915,7 +982,17 @@ if ($gAccessToken && !empty($int['google_ads_enabled']) && !empty($int['google_a
     curl_close($chD);
 
     $googleDaily = [];
-    $jsonD = json_decode($respD, true);
+    $jsonD = json_decode((string)$respD, true);
+    // An error used to come back as an empty result: Google looked "connected" with ₹0 and the
+    // report simply left it out. Say why instead.
+    $gErr = $jsonD['error']['message'] ?? (is_array($jsonD) && isset($jsonD[0]['error']['message']) ? $jsonD[0]['error']['message'] : null);
+    if ($respD === false || $gErr !== null || !is_array($jsonD)) {
+        $gCode = $jsonD['error']['code'] ?? ($jsonD[0]['error']['code'] ?? '');
+        $hint = ((string)$gCode === '403' || stripos((string)$gErr, 'permission') !== false)
+            ? ' The shared Google account has no access to this Google Ads account: give it access, or set the right manager (MCC) ID under Admin → Brands → Connections.'
+            : '';
+        $syncWarnings[] = 'Google Ads data was not pulled (' . ($gErr ?: 'no response from Google') . ').' . $hint;
+    }
     foreach ($jsonD['results'] ?? [] as $row) {
         $m = $row['metrics'] ?? [];
         $day = $row['segments']['date'];
