@@ -922,16 +922,7 @@
         .cover-bar b { position: absolute; left: 0; right: 0; top: -18px; text-align: center; font-size: 10.5px; color: #fff; }
 
         /* Closing: thank-you on the left, next month's targets on the right */
-        .close-wrap { flex: 1; display: grid; grid-template-columns: 1.1fr 1fr; gap: 48px; align-items: center; padding-left: 12px; }
-        .close-panel { display: flex; flex-direction: column; gap: 12px; }
-        .close-panel h4 { font-size: 10.5px; letter-spacing: 0.18em; text-transform: uppercase; color: #7FA2FF; font-weight: 800; }
-        .close-card { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-left: 4px solid var(--teal); border-radius: 14px; padding: 14px 18px; }
-        .close-card-l { font-size: 10px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: #9FB0CC; }
-        .close-card-v { font-family: var(--font-hd); font-size: 24px; font-weight: 800; color: #fff; margin-top: 4px; }
-        .close-card-s { font-size: 11px; color: #C7D3EA; margin-top: 2px; }
-        .close-contacts { display: flex; gap: 12px; margin-top: 26px; }
-        .close-contact { border: 1px solid rgba(255,255,255,0.16); border-radius: 12px; padding: 10px 14px; font-size: 11px; color: #C7D3EA; line-height: 1.5; }
-        .close-contact strong { display: block; font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; color: #7FA2FF; }
+        .cover-bars.three { grid-template-columns: repeat(3, 1fr); }
 
         /* Campaign slides: tables fit the slide (no scrolling, which a PDF or PPTX can't do) */
         #slide-7 .grid-2, #slide-9 .grid-2 { grid-template-columns: 290px 1fr; align-items: start; }
@@ -1456,18 +1447,15 @@
 
         <!-- SLIDE 21: CLOSING -->
         <div class="slide" id="slide-21">
-            <div class="close-wrap">
+            <div class="cover-wrap">
                 <div>
-                    <div style="font-size:15px; font-weight:900; letter-spacing:0.2em; margin-bottom:40px">DIGIFYCE<span style="color:#7FA2FF">.</span></div>
-                    <h1 style="font-family:var(--font-hd); font-size:56px; font-weight:900; letter-spacing:-1.2px; line-height:1; margin-bottom:16px; color:#fff">Thank you</h1>
-                    <p style="font-size:16px; color:#C7D3EA; font-weight:500; max-width:470px; line-height:1.5">We are already at work on next month's plan. Your Digifyce account team is happy to walk you through any part of this report.</p>
-                    <div class="close-contacts">
-                        <div class="close-contact"><strong>Account team</strong>agent@digifyce.in</div>
-                        <div class="close-contact"><strong>Support</strong>support@digifyce.in</div>
-                        <div class="close-contact"><strong>Portal</strong>platform.digifyce.in</div>
-                    </div>
+                    <div style="font-size:15px; font-weight:900; letter-spacing:0.2em; margin-bottom:46px">DIGIFYCE<span style="color:#7FA2FF">.</span></div>
+                    <div class="cover-kicker">Next month's plan</div>
+                    <h1 class="cover-brand">Thank you</h1>
+                    <p id="close-date" class="cover-date">Planning the month ahead</p>
+                    <p class="cover-by">We are already at work on next month's plan. Your account team is happy to walk you through any part of this report &nbsp;·&nbsp; agent@digifyce.in &nbsp;·&nbsp; platform.digifyce.in</p>
                 </div>
-                <div class="close-panel" id="close-panel"></div>
+                <div class="cover-panel" id="close-panel"></div>
             </div>
             <div class="slide-footer">
                 <div>Digifyce Agency Partner</div>
@@ -2550,11 +2538,6 @@
                 </div>
             `).join('');
 
-            document.getElementById('close-panel').innerHTML = `<h4>What we are working towards next month</h4>` + [
-                [hasStore ? 'Target sales' : 'Target ad revenue', curr(fcRevenue), `${pctLabel(Math.round(growthRate * 1000) / 10)} on ${mLabel}`],
-                ['Ad budget', curr(fcSpend), `${pctLabel(chPct(fcSpend, S.ad_spend))} on ${mLabel}`],
-                [hasStore ? 'Target blended ROAS' : 'Target ROAS', targetRoas.toFixed(2) + 'x', 'Every rupee of ad spend working harder']
-            ].map(([l, v, sub]) => `<div class="close-card"><div class="close-card-l">${l}</div><div class="close-card-v">${v}</div><div class="close-card-s">${sub}</div></div>`).join('');
             const fcTile = (label, value, note) => `<div class="kpi"><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div><div class="kpi-sub"><span>${note}</span></div></div>`;
             document.getElementById('forecast-tiles').innerHTML = [
                 fcTile(hasStore ? 'Target Sales' : 'Target Ad Revenue', curr(fcRevenue), `${pctLabel(Math.round(growthRate * 1000) / 10)} on this month${trailingGrowth < 0.05 ? ' (recovery target)' : ''}`),
@@ -2591,6 +2574,27 @@
                     <div class="cover-bar" style="height:${Math.max(12, barCur / barMax * 100)}%;background:linear-gradient(180deg,#3B82F6,#1F4FD8)"><b>${cFmt(barCur)}</b><span>${thisLabelShort}</span></div>
                 </div><div style="height:16px"></div>` : '');
             const coverStats = coverRows.slice(0, 3).map(r => [r.value, r.label]);
+
+            // Closing: next month's targets laid out like the cover (same panel, rows and bars).
+            const nextStart = report.period_start ? new Date(new Date(report.period_start).getFullYear(), new Date(report.period_start).getMonth() + 1, 1) : null;
+            const nextLabel = nextStart ? nextStart.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : 'Next month';
+            const nextLabelShort = nextStart ? nextStart.toLocaleDateString('en-US', { month: 'short' }) + ' target' : 'Target';
+            const closeRows = [
+                [hasStore ? 'Target sales' : 'Target ad revenue', curr(fcRevenue), Math.round(growthRate * 1000) / 10, 'up'],
+                ['Target orders', fcOrders ? fcOrders.toLocaleString('en-IN') : null, chPct(fcOrders, hasStore ? S.orders : S.ad_orders), 'up'],
+                ['Ad budget', curr(fcSpend), chPct(fcSpend, S.ad_spend), 'flat'],
+                [hasStore ? 'Target blended ROAS' : 'Target ROAS', targetRoas.toFixed(2) + 'x', chPct(targetRoas, hasStore ? S.blended_roas : S.ad_roas), 'up']
+            ].filter(r => r[1] != null).map(([label, value, ch, tone]) => ({ label, value, ch: Number.isFinite(ch) ? ch : null,
+                cls: ch == null || !Number.isFinite(ch) || tone === 'flat' ? 'flat' : ch >= 0 ? 'up' : 'down' }));
+            const closeBars = [[barPrev, prevLabelShort], [barCur, thisLabelShort], [fcRevenue, nextLabelShort]].filter(b => b[0] > 0);
+            const closeMax = Math.max(...closeBars.map(b => b[0]), 1);
+            const closeBarBg = ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.26)', 'linear-gradient(180deg,#2DD4BF,#1F4FD8)'];
+            document.getElementById('close-date').textContent = `Planning ${nextLabel}${report.brand_name ? ' for ' + report.brand_name : ''}`;
+            document.getElementById('close-panel').innerHTML = `<h4>${nextLabel} targets</h4>`
+                + closeRows.map(r => `<div class="cover-row"><div class="cover-row-l">${r.label}</div><div class="cover-row-v">${r.value}</div><div class="cover-pill ${r.cls}">${r.ch == null ? '—' : pctLabel(r.ch)}</div></div>`).join('')
+                + (closeBars.length > 1 ? `<div class="cover-bars${closeBars.length === 3 ? ' three' : ''}">`
+                    + closeBars.map(([v, l], i) => `<div class="cover-bar" style="height:${Math.max(12, v / closeMax * 100)}%;background:${closeBarBg[3 - closeBars.length + i]}"><b>${cFmt(v)}</b><span>${l}</span></div>`).join('')
+                    + `</div><div style="height:16px"></div>` : '');
 
             // Leave out every slide that has nothing to show, rather than presenting empty
             // tables, zero cards or placeholder copy to the client.
@@ -3318,26 +3322,36 @@
                     closing.addShape('rect', { x: 8.9, y: 0, w: 4.43, h: 0.09, fill: { color: CLR.teal } });
                     closing.addShape('ellipse', { x: 9.6, y: -3.2, w: 6.5, h: 6.5, fill: { color: '12295A' } });
                     closing.addText([{ text: 'DIGIFYCE', options: { color: CLR.white } }, { text: '.', options: { color: '7FA2FF' } }], { x: 0.8, y: 0.7, w: 4, h: 0.4, fontSize: 13, bold: true, fontFace: FONT_HD, charSpacing: 3 });
-                    closing.addText('Thank you', { x: 0.8, y: 2.2, w: 6, h: 1.0, fontSize: 46, color: CLR.white, fontFace: FONT_HD });
-                    closing.addText("We are already at work on next month's plan. Your Digifyce account team is happy to walk you through any part of this report.", { x: 0.8, y: 3.25, w: 5.6, h: 1.0, fontSize: 14, color: 'C7D3EA', fontFace: FONT, valign: 'top', lineSpacingMultiple: 1.2 });
-                    [['ACCOUNT TEAM', 'agent@digifyce.in'], ['SUPPORT', 'support@digifyce.in'], ['PORTAL', 'platform.digifyce.in']].forEach(([t, v], i) => {
-                        const x = 0.8 + i * 2.0;
-                        closing.addShape('roundRect', { x, y: 4.65, w: 1.85, h: 0.72, rectRadius: 0.08, fill: { type: 'none' }, line: { color: '2B4170', width: 0.75 } });
-                        closing.addText([{ text: t, options: { fontSize: 7.5, bold: true, color: '7FA2FF', charSpacing: 1, breakLine: true } }, { text: v, options: { fontSize: 9, color: 'C7D3EA' } }], { x: x + 0.12, y: 4.65, w: 1.7, h: 0.72, fontFace: FONT, valign: 'middle', margin: 0 });
-                    });
-                    closing.addText('WHAT WE ARE WORKING TOWARDS NEXT MONTH', { x: 7.3, y: 1.55, w: 5.3, h: 0.3, fontSize: 9, bold: true, color: '7FA2FF', fontFace: FONT, charSpacing: 2 });
-                    [
-                        [hasStore ? 'TARGET SALES' : 'TARGET AD REVENUE', curr(fcRevenue), `${pctText(Math.round(growthRate * 1000) / 10)} on ${mLabel}`],
-                        ['AD BUDGET', curr(fcSpend), `${pctText(chPct(fcSpend, S.ad_spend))} on ${mLabel}`],
-                        [hasStore ? 'TARGET BLENDED ROAS' : 'TARGET ROAS', targetRoas.toFixed(2) + 'x', 'Every rupee of ad spend working harder']
-                    ].forEach(([l, v, sub], i) => {
-                        const y = 2.0 + i * 1.32;
-                        closing.addShape('roundRect', { x: 7.3, y, w: 5.25, h: 1.15, rectRadius: 0.1, fill: { color: '15284A' }, line: { color: '2B4170', width: 0.75 } });
-                        closing.addShape('rect', { x: 7.3, y: y + 0.08, w: 0.06, h: 0.99, fill: { color: CLR.teal } });
-                        closing.addText(l, { x: 7.55, y: y + 0.12, w: 4.8, h: 0.25, fontSize: 8, bold: true, color: '9FB0CC', fontFace: FONT, charSpacing: 1 });
-                        closing.addText(v, { x: 7.55, y: y + 0.37, w: 4.8, h: 0.42, fontSize: 20, color: CLR.white, fontFace: FONT_HD });
-                        closing.addText(sub, { x: 7.55, y: y + 0.78, w: 4.8, h: 0.25, fontSize: 9, color: 'C7D3EA', fontFace: FONT });
-                    });
+                    closing.addText("NEXT MONTH'S PLAN", { x: 0.8, y: 2.0, w: 6.2, h: 0.35, fontSize: 11, bold: true, color: '7FA2FF', fontFace: FONT, charSpacing: 3 });
+                    closing.addText('Thank you', { x: 0.8, y: 2.4, w: 6.2, h: 1.0, fontSize: 44, color: CLR.white, fontFace: FONT_HD });
+                    closing.addText(`Planning ${nextLabel}${report.brand_name ? ' for ' + report.brand_name : ''}`, { x: 0.8, y: 3.4, w: 6.2, h: 0.5, fontSize: 18, color: 'C7D3EA', fontFace: FONT, fit: 'shrink' });
+                    closing.addText("We are already at work on next month's plan. Your account team is happy to walk you through any part of this report.\nagent@digifyce.in   ·   platform.digifyce.in", { x: 0.8, y: 4.2, w: 6.2, h: 0.8, fontSize: 10.5, color: '9FB0CC', fontFace: FONT, valign: 'top' });
+                    {
+                        const px = 7.3, pw = 5.25, py = 1.1, rowH = 0.56;
+                        const ph = 0.6 + closeRows.length * rowH + (closeBars.length > 1 ? 1.9 : 0.1);
+                        closing.addShape('roundRect', { x: px, y: py, w: pw, h: ph, rectRadius: 0.12, fill: { color: '15284A' }, line: { color: '2B4170', width: 0.75 } });
+                        closing.addText(`${nextLabel.toUpperCase()} TARGETS`, { x: px + 0.3, y: py + 0.2, w: pw - 0.6, h: 0.3, fontSize: 9, bold: true, color: '7FA2FF', fontFace: FONT, charSpacing: 2 });
+                        closeRows.forEach((r, i) => {
+                            const ry = py + 0.6 + i * rowH;
+                            if (i) closing.addShape('line', { x: px + 0.3, y: ry, w: pw - 0.6, h: 0, line: { color: '2B4170', width: 0.5 } });
+                            closing.addText(r.label, { x: px + 0.3, y: ry, w: 2.2, h: rowH, fontSize: 10.5, color: 'C7D3EA', fontFace: FONT, valign: 'middle' });
+                            closing.addText(r.value, { x: px + 2.4, y: ry, w: 1.75, h: rowH, fontSize: 16, color: CLR.white, fontFace: FONT_HD, valign: 'middle', align: 'right' });
+                            const pill = r.cls === 'up' ? ['1E4D4A', '6EE7B7'] : r.cls === 'down' ? ['4A3329', 'FDBA74'] : ['2B3A57', 'C7D3EA'];
+                            closing.addShape('roundRect', { x: px + 4.3, y: ry + 0.15, w: 0.72, h: 0.26, rectRadius: 0.13, fill: { color: pill[0] }, line: { type: 'none' } });
+                            closing.addText(r.ch == null ? '—' : pctText(r.ch), { x: px + 4.3, y: ry + 0.15, w: 0.72, h: 0.26, fontSize: 8, bold: true, color: pill[1], fontFace: FONT, align: 'center', valign: 'middle', margin: 0 });
+                        });
+                        if (closeBars.length > 1) {
+                            const by0 = py + 0.6 + closeRows.length * rowH + 0.25, bh = 1.15, n = closeBars.length;
+                            const gap = 0.45, bw = (pw - 1.0 - gap * (n - 1)) / n;
+                            const colors = ['2A3D63', '3A4F78', CLR.teal].slice(3 - n);
+                            closeBars.forEach(([v, l], i) => {
+                                const h = Math.max(0.12, v / closeMax * bh), bx = px + 0.5 + i * (bw + gap), byy = by0 + 0.25 + (bh - h);
+                                closing.addShape('rect', { x: bx, y: byy, w: bw, h, fill: { color: i === n - 1 ? CLR.primary : colors[i] } });
+                                closing.addText(cFmt(v), { x: bx - 0.15, y: byy - 0.27, w: bw + 0.3, h: 0.25, fontSize: 9, bold: true, color: CLR.white, fontFace: FONT, align: 'center' });
+                                closing.addText(l.toUpperCase(), { x: bx - 0.15, y: by0 + 0.27 + bh, w: bw + 0.3, h: 0.22, fontSize: 7.5, bold: true, color: '9FB0CC', fontFace: FONT, align: 'center', charSpacing: 1 });
+                            });
+                        }
+                    }
                     closing.addShape('line', { x: 0.8, y: 6.85, w: 11.73, h: 0, line: { color: '2B4170', width: 0.75 } });
                     closing.addText('Digifyce Agency Partner', { x: 0.8, y: 6.95, w: 4, h: 0.3, fontSize: 9, color: '9FB0CC', fontFace: FONT });
                     closing.addText('Confidential @ Digifyce', { x: 4.92, y: 6.95, w: 3.5, h: 0.3, align: 'center', fontSize: 9, bold: true, color: CLR.white, fontFace: FONT });
