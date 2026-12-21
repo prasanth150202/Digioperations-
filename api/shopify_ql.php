@@ -353,7 +353,8 @@ function shopifyQlAttribution(string $sub, string $token, string $start, string 
             return null;
         };
         $out[] = [
-            'channel' => trim((string)($row['marketing_channel'] ?? 'Unknown')) ?: 'Unknown',
+            // Shopify's API leaves the channel empty where its admin shows "Unattributed" (no visit to trace).
+            'channel' => trim((string)($row['marketing_channel'] ?? '')),
             'traffic_type' => strtolower(trim((string)($row['traffic_type'] ?? 'unknown'))),
             'sales' => round((float)$pick('total_sales'), 2),
             'orders' => (int)$pick('orders'),
@@ -385,17 +386,26 @@ function shopifyAttributionChannels(array $rows, array $metaNames): array {
     foreach ($rows as $r) {
         // Keep rows with negative sales (returns): Shopify counts them in Total sales.
         if ((int)$r['orders'] === 0 && abs((float)$r['sales']) < 0.005) continue;
-        $name = $r['channel'];
-        $lc = strtolower($name);
+        // The API gives internal names ("meta_ads", "google_ads", "direct"); the admin shows
+        // "Meta Ads", "Google Ads", "Direct". Match on the spaced form, label with the admin's.
+        $raw = (string)$r['channel'];
+        $lc = strtolower(trim(str_replace('_', ' ', $raw)));
+        $name = $raw !== '' && $raw === strtolower($raw) && !preg_match('/[0-9]/', $raw)
+            ? ucwords($lc) : $raw;
         $type = $r['traffic_type'];
+        if ($lc === '' || $lc === 'unattributed' || $type === 'unattributed') $lc = 'unattributed';
         $label = $name;
         $kind = $type === 'paid' ? 'paid' : ($type === 'direct' ? 'direct' : ($type === 'unattributed' ? 'unattributed' : 'organic'));
-        $isMetaName = isset($known[$lc]);
-        foreach ($prefixes as $p) if (strpos($lc, $p) === 0) $isMetaName = true;
+        $rawLc = strtolower(trim($raw)); // campaign names are matched as written (underscores kept)
+        $isMetaName = $rawLc !== '' && isset($known[$rawLc]);
+        foreach ($prefixes as $p) if ($rawLc !== '' && strpos($rawLc, $p) === 0) $isMetaName = true;
+        if (preg_match('/^(meta ads|facebook ads|instagram ads)$/', $lc)) $isMetaName = true;
         if ($type === 'paid' && preg_match('/^(facebook|instagram|meta|messenger|audience network)$/', $lc)) $isMetaName = true;
         if ($isMetaName) {
             $label = 'Meta Ads'; $kind = 'paid';
-            $metaFolded['orders'] += $r['orders']; $metaFolded['sales'] += $r['sales']; $metaFolded['rows']++;
+            if ($lc !== 'meta ads') { // Shopify's own Meta Ads row is not a fold
+                $metaFolded['orders'] += $r['orders']; $metaFolded['sales'] += $r['sales']; $metaFolded['rows']++;
+            }
         } elseif (preg_match('/whatsapp|zingbot|wati|interakt|gallabox|aisensy/', $lc)) {
             $label = 'WhatsApp'; $kind = 'owned';
         } elseif (preg_match('/klaviyo|mailchimp|omnisend|gmail|email|newsletter/', $lc)) {
@@ -405,13 +415,19 @@ function shopifyAttributionChannels(array $rows, array $metaNames): array {
         } elseif ($lc === 'unattributed') {
             $label = 'Not traceable'; $kind = 'unattributed';
         } elseif ($lc === 'unknown' || $type === 'unknown') {
-            $label = $lc === 'unknown' ? 'Other' : $name; $kind = 'other';
+            $label = $lc === 'unknown' ? 'Other sources' : $name; $kind = 'other';
+        } elseif ((int)$r['orders'] === 0) {
+            // Returns booked against a channel that brought no order this month: keep the
+            // amount (it is in Total sales) but not as a channel row of its own.
+            $label = 'Other sources'; $kind = 'other';
         } elseif ($type === 'paid') {
-            $label = $name . ($name === 'Meta Ads' || $name === 'Google Ads' ? '' : ' (paid)');
-        } elseif ($type === 'organic' && in_array($lc, ['instagram', 'facebook'], true)) {
+            $label = $name . (in_array($lc, ['meta ads', 'google ads'], true) ? '' : ' (paid)');
+        } elseif ($type === 'direct' || $lc === 'direct') {
+            $label = 'Direct'; $kind = 'direct';
+        } elseif ($type === 'organic' && in_array($lc, ['instagram', 'facebook', 'youtube'], true)) {
             $label = $name . ' (organic)';
-        } elseif ($type === 'organic' && $lc === 'google') {
-            $label = 'Google Search (organic)';
+        } elseif ($type === 'organic' && in_array($lc, ['google', 'bing'], true)) {
+            $label = ucfirst($lc) . ' Search (organic)';
         }
         $key = $label . '|' . $kind;
         if (!isset($agg[$key])) $agg[$key] = ['channel' => $label, 'kind' => $kind, 'orders' => 0, 'revenue' => 0.0, 'paid' => $kind === 'paid'];
@@ -424,7 +440,7 @@ function shopifyAttributionChannels(array $rows, array $metaNames): array {
         if ($a['kind'] === 'other' && $a['orders'] <= 2) { $rest['orders'] += $a['orders']; $rest['revenue'] += $a['revenue']; continue; }
         $out[] = $a;
     }
-    if ($rest['orders'] > 0) { $rest['revenue'] = round($rest['revenue'], 2); $out[] = $rest; }
+    if ($rest['orders'] > 0 || abs($rest['revenue']) >= 0.005) { $rest['revenue'] = round($rest['revenue'], 2); $out[] = $rest; }
     usort($out, fn($a, $b) => $b['revenue'] <=> $a['revenue']);
     return ['channels' => $out, 'meta_folded' => $metaFolded];
 }
