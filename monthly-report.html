@@ -2416,10 +2416,10 @@
             document.getElementById('owned-media-cards').innerHTML = ownedCards.join('');
             document.getElementById('owned-media-cards').style.gridTemplateColumns = ownedCards.length > 2 ? `repeat(${ownedCards.length}, 1fr)` : `repeat(${Math.max(1, ownedCards.length)}, 320px)`;
             const ownedPptx = [
-                active(eMail) && { label: 'EMAIL MARKETING', accent: '1F4FD8', rows: [['Sent', (eMail.sent || 0).toLocaleString()], ['Open / Click Rate', `${eMail.open_rate || 0}% / ${eMail.click_rate || 0}%`], ['Revenue', curr(eMail.revenue)]] },
-                active(wa) && { label: 'WHATSAPP', accent: '12805C', rows: [['Sent', (wa.sent || 0).toLocaleString()], ['Orders', String(wa.orders || 0)], ['Revenue', curr(wa.revenue)]] },
-                active(sms) && { label: 'SMS', accent: '6D4AFF', rows: [['Sent', (sms.sent || 0).toLocaleString()], ['Orders', String(sms.orders || 0)], ['Revenue', curr(sms.revenue)]] },
-                active(push) && { label: 'PUSH NOTIFICATIONS', accent: 'E8A317', rows: [['Sent', (push.sent || 0).toLocaleString()], ['Open / Click Rate', `${push.open_rate || 0}% / ${push.click_rate || 0}%`], ['Revenue (assisted)', curr(push.revenue)]] }
+                active(eMail) && { label: 'Email Marketing', accent: '3B82F6', rows: [['Sent', (eMail.sent || 0).toLocaleString()], ['Open / Click Rate', `${eMail.open_rate || 0}% / ${eMail.click_rate || 0}%`], ['Revenue', curr(eMail.revenue), true]] },
+                active(wa) && { label: 'WhatsApp', accent: '10B981', rows: [['Sent', (wa.sent || 0).toLocaleString()], ['Orders', String(wa.orders || 0)], ['Revenue', curr(wa.revenue), true]] },
+                active(sms) && { label: 'SMS', accent: '6D4AFF', rows: [['Sent', (sms.sent || 0).toLocaleString()], ['Orders', String(sms.orders || 0)], ['Revenue', curr(sms.revenue), true]] },
+                active(push) && { label: 'Push Notifications', accent: 'E8A317', rows: [['Sent', (push.sent || 0).toLocaleString()], ['Open / Click Rate', `${push.open_rate || 0}% / ${push.click_rate || 0}%`], ['Revenue (assisted)', curr(push.revenue), true]] }
             ].filter(Boolean);
 
             // ── MARKETPLACES & OTHER CHANNELS ── from the monthly form; at most four cards, extra
@@ -2609,19 +2609,111 @@
                     pptx.layout = 'LAYOUT_WIDE';
                     pptx.title = `${report.brand_name || 'Brand'} — Monthly Performance Report`;
 
+                    // One palette with the page's :root variables, and the page's measurements: the
+                    // preview slide is 1120px wide, so 1px = 13.333/1120 in and 1px of type ≈ 0.86pt.
                     const CLR = {
                         primary: '1F4FD8', cyan: '0EA5E9', teal: '0E9F8E', orange: 'E8A317', purple: '6D4AFF',
-                        dark: '0B1B33', mid: '5B6B82', border: 'E3E8F0', bg: 'F5F7FB', white: 'FFFFFF',
+                        dark: '0B1B33', navy: '0B1B33', body: '33445C', mid: '5B6B82', border: 'E3E8F0', bg: 'F5F7FB', white: 'FFFFFF',
+                        zebra: 'F8FAFD', rowLine: 'EEF2F7', media: 'EEF2F6',
                         green: '12805C', greenBg: 'E7F6EF', red: 'C2410C', redBg: 'FFEDD5', blue: '1F4FD8', blueBg: 'EAF0FF'
                     };
-                    // Franklin Gothic Book / Demi ship with Microsoft Office, so the file opens in the deck's typeface.
-                    const FONT = 'Franklin Gothic Book', FONT_HD = 'Franklin Gothic Demi';
+                    // Franklin Gothic Book / Medium / Demi / Heavy ship with Microsoft Office. Weights are
+                    // chosen by face, never with "bold": PowerPoint draws a bold Franklin Gothic Book as the
+                    // condensed Demi Cond face, which is what made the old export look cramped.
+                    const FONT = 'Franklin Gothic Book', FONT_MD = 'Franklin Gothic Medium', FONT_HD = 'Franklin Gothic Demi', FONT_XB = 'Franklin Gothic Heavy';
+                    const SW = 13.333, MX = 0.57, CW = SW - 2 * MX;      // slide width, side margin, content width
+                    const AREA_TOP = 1.3, AREA_BOT = 6.86;                // content area between header and footer
+                    const R_CARD = 0.17;                                  // 14px card corners
+                    const SHADOW = () => ({ type: 'outer', color: '0B1B33', opacity: 0.13, blur: 12, offset: 4, angle: 90 });
                     // Same slides as the page shows: the ones pruneEmptySlides() left in place,
                     // numbered in order as they're added.
                     const TOTAL_PAGES = deckSlides().length;
                     const kept = (id) => !!document.getElementById(id);
                     let pageNo = 1;
                     const pg = () => ++pageNo;
+                    const hex = (c) => String(c || '').replace('#', '').toUpperCase();
+                    const domText = (sel) => { const el = document.querySelector(sel); return el ? el.textContent.replace(/\s+/g, ' ').trim() : ''; };
+
+                    // Every text and table call goes through here: a bold run becomes the Demi face.
+                    const fixFace = (o, parent) => {
+                        if (!o || !o.bold) return;
+                        const face = o.fontFace || (parent && parent.fontFace) || FONT;
+                        o.fontFace = face === FONT_XB ? FONT_XB : FONT_HD;
+                        o.bold = false;
+                    };
+                    function newSlide() {
+                        const s = pptx.addSlide();
+                        const addText = s.addText.bind(s), addTable = s.addTable.bind(s);
+                        s.addText = (t, o) => { if (Array.isArray(t)) t.forEach(r => r && r.options && fixFace(r.options, o)); fixFace(o); return addText(t, o); };
+                        s.addTable = (rows, o) => { rows.forEach(r => r.forEach(c => c && c.options && fixFace(c.options, o))); return addTable(rows, o); };
+                        return s;
+                    }
+
+                    // Gradients, rounded card edges and the cover's glow are drawn on a canvas and placed
+                    // as pictures: PowerPoint shapes from pptxgenjs only take flat fills.
+                    const DPI = 160, imgCache = {};
+                    function canvasImg(w, h, draw, type) {
+                        const c = document.createElement('canvas');
+                        c.width = Math.max(1, Math.round(w * DPI)); c.height = Math.max(1, Math.round(h * DPI));
+                        const ctx = c.getContext('2d'); ctx.scale(DPI, DPI); draw(ctx, w, h);
+                        return c.toDataURL(type || 'image/png', 0.92);
+                    }
+                    function rrPath(ctx, x, y, w, h, r) {
+                        r = Math.min(r, w / 2, h / 2);
+                        ctx.beginPath(); ctx.moveTo(x + r, y);
+                        ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+                        ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+                    }
+                    const grad = (ctx, x0, y0, x1, y1, stops) => { const g = ctx.createLinearGradient(x0, y0, x1, y1); stops.forEach(([p, c]) => g.addColorStop(p, c)); return g; };
+                    const PAINT = {
+                        accent: (ctx, w) => grad(ctx, 0, 0, w, 0, [[0, '#1F4FD8'], [1, '#0E9F8E']]),
+                        strip: (ctx, w) => grad(ctx, 0, 0, w, 0, [[0, '#0B1B33'], [0.65, '#1F4FD8'], [1, '#0E9F8E']]),
+                        blue: (ctx, w, h) => grad(ctx, 0, 0, w, h, [[0, '#1F4FD8'], [1, '#3E6BF2']]),
+                        greenBadge: (ctx, w, h) => grad(ctx, 0, 0, w, h, [[0, '#10B981'], [1, '#059669']]),
+                        coverBar: (ctx, w, h) => grad(ctx, 0, 0, 0, h, [[0, '#3B82F6'], [1, '#1F4FD8']]),
+                        softBlue: (ctx, w) => grad(ctx, 0, 0, w, 0, [[0, '#EAF0FF'], [0.72, '#FFFFFF'], [1, '#FFFFFF']])
+                    };
+                    const paintOf = (ctx, key, w, h) => PAINT[key] ? PAINT[key](ctx, w, h) : key;
+                    // A coloured band along one edge of a rounded card (the KPI tiles' top rule, the work
+                    // tiles' left rule), clipped to the card's corners as CSS overflow:hidden does.
+                    function cardBand(s, x, y, w, h, side, thick, paint, r) {
+                        r = r == null ? R_CARD : r;
+                        const bw = side === 'top' ? w : thick, bh = side === 'top' ? thick : h;
+                        const key = ['band', w.toFixed(3), h.toFixed(3), side, thick, paint, r].join('|');
+                        const data = imgCache[key] || (imgCache[key] = canvasImg(bw, bh, (ctx) => { rrPath(ctx, 0, 0, w, h, r); ctx.clip(); ctx.fillStyle = paintOf(ctx, paint, bw, bh); ctx.fillRect(0, 0, bw, bh); }));
+                        s.addImage({ data, x, y, w: bw, h: bh });
+                    }
+                    // A filled rounded box as a picture: gradient callouts, badges, chart bars.
+                    function paintedBox(s, x, y, w, h, r, paint, opts) {
+                        opts = opts || {};
+                        const key = ['box', w.toFixed(3), h.toFixed(3), r, paint, opts.leftRule || '', opts.squareBottom ? 1 : 0].join('|');
+                        const data = imgCache[key] || (imgCache[key] = canvasImg(w, h, (ctx) => {
+                            rrPath(ctx, 0, 0, w, opts.squareBottom ? h + r : h, r); ctx.clip();
+                            ctx.fillStyle = paintOf(ctx, paint, w, h); ctx.fillRect(0, 0, w, h);
+                            if (opts.leftRule) { ctx.fillStyle = opts.leftRule; ctx.fillRect(0, 0, 0.048, h); }
+                        }));
+                        s.addImage({ data, x, y, w, h });
+                    }
+                    function card(s, x, y, w, h, opts) {
+                        opts = opts || {};
+                        s.addShape('roundRect', { x, y, w, h, rectRadius: opts.r || R_CARD, fill: { color: opts.fill || CLR.white }, line: { color: opts.line || CLR.border, width: 0.75 }, ...(opts.shadow === false ? {} : { shadow: SHADOW() }) });
+                    }
+                    function pill(s, x, y, w, h, txt, bg, fg, fs) {
+                        s.addShape('roundRect', { x, y, w, h, rectRadius: h / 2, fill: { color: bg }, line: { type: 'none' } });
+                        s.addText(txt, { x, y, w, h, align: 'center', valign: 'middle', fontSize: fs || 8.5, fontFace: FONT_HD, color: fg, margin: 0 });
+                    }
+                    // Rough text fitting, so cards can be sized to what they hold.
+                    const estLines = (text, widthIn, pt) => {
+                        const cpl = Math.max(8, Math.floor(widthIn / (pt * 0.0071)));
+                        return String(text || '').split('\n').reduce((t, para) => t + Math.max(1, Math.ceil(para.length / cpl)), 0);
+                    };
+                    const lineH = (pt, mult) => pt * 1.2 * (mult || 1) / 72;
+                    // "Returning customers placed <strong>42%</strong> …" → text runs with the strong parts in Demi.
+                    const htmlRuns = (html, base, strong) => String(html || '').replace(/<br\s*\/?>/gi, '\n').split(/(<strong[^>]*>[\s\S]*?<\/strong>)/i).filter(Boolean).map(part => {
+                        const isStrong = /^<strong/i.test(part);
+                        const text = part.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
+                        return { text, options: Object.assign({}, base, isStrong ? (strong || { fontFace: FONT_HD, color: CLR.dark }) : {}) };
+                    });
 
                     // Ad images, fetched through our image relay (the ad CDNs block cross-origin
                     // reads) and embedded as data with their natural size; null when one can't be
@@ -2644,13 +2736,13 @@
                     ]);
                     // Draws an image scaled to fit inside the box (centred on a light panel), or a
                     // plain "preview not available" panel when there is no image.
-                    function mediaPane(s, x, y, w, h, img) {
-                        s.addShape('rect', { x, y, w, h, fill: { color: CLR.bg }, line: { color: CLR.border, width: 0.75 } });
+                    function mediaPane(s, x, y, w, h, img, dashed) {
+                        s.addShape('roundRect', { x, y, w, h, rectRadius: 0.1, fill: { color: dashed ? 'F8FAFC' : CLR.media }, line: dashed ? { color: 'CBD5E1', width: 1.25, dashType: 'dash' } : { type: 'none' } });
                         if (!img) {
-                            s.addText('Preview not available', { x, y, w, h, align: 'center', valign: 'middle', fontSize: 9.5, color: CLR.mid, fontFace: FONT });
+                            s.addText(dashed ? 'TOP AD PREVIEW NOT AVAILABLE' : 'Preview not available', { x, y, w, h, align: 'center', valign: 'middle', fontSize: 8.5, color: CLR.mid, fontFace: FONT_HD, charSpacing: dashed ? 0.6 : 0, margin: 0 });
                             return;
                         }
-                        const k = Math.min(w / img.w, h / img.h);
+                        const k = Math.min((w - 0.08) / img.w, (h - 0.08) / img.h);
                         const iw = img.w * k, ih = img.h * k;
                         s.addImage({ data: img.data, x: x + (w - iw) / 2, y: y + (h - ih) / 2, w: iw, h: ih });
                     }
@@ -2662,218 +2754,292 @@
                         return (parts[0][0] + parts[1][0]).toUpperCase();
                     };
 
-                    // Draws a card with either a thin colored strip on the left edge ('left', used for
-                    // KPI tiles / callouts) or a full colored outline ('full', used for diagnostic /
-                    // audit boxes) or a plain neutral outline ('plain', used for creative & step cards).
-                    function accentBox(s, x, y, w, h, accent, style) {
-                        if (style === 'left') {
-                            s.addShape('rect', { x, y, w, h, fill: { color: accent } });
-                            s.addShape('rect', { x: x + 0.05, y, w: w - 0.05, h, fill: { color: CLR.white }, line: { color: CLR.border, width: 0.75 } });
-                        } else if (style === 'full') {
-                            s.addShape('roundRect', { x, y, w, h, rectRadius: 0.05, fill: { color: CLR.white }, line: { color: accent, width: 1.5 } });
-                        } else {
-                            s.addShape('roundRect', { x, y, w, h, rectRadius: 0.05, fill: { color: CLR.white }, line: { color: CLR.border, width: 1 } });
+                    function topStrip(s, h) {
+                        const key = 'strip|' + h;
+                        const data = imgCache[key] || (imgCache[key] = canvasImg(SW, h, (ctx, w) => { ctx.fillStyle = PAINT.strip(ctx, w); ctx.fillRect(0, 0, w, h); }));
+                        s.addImage({ data, x: 0, y: 0, w: SW, h });
+                    }
+                    // Footer as on the page: source on the left, "Confidential @ Digifyce" in the middle,
+                    // slide number on the right, over a hairline.
+                    function footer(s, pageNum, leftText, dark) {
+                        const c = dark ? { line: 'FFFFFF', lt: 86, txt: '9FB0CC', mid: CLR.white } : { line: CLR.border, lt: 0, txt: CLR.mid, mid: CLR.dark };
+                        s.addShape('line', { x: MX, y: 7.0, w: CW, h: 0, line: { color: c.line, width: 0.75, transparency: c.lt } });
+                        s.addText(leftText || '', { x: MX, y: 7.07, w: 4.9, h: 0.26, fontSize: 8.5, fontFace: FONT_MD, color: c.txt, margin: 0, valign: 'middle' });
+                        s.addText('Confidential @ Digifyce', { x: SW / 2 - 2, y: 7.07, w: 4, h: 0.26, align: 'center', fontSize: 8.5, fontFace: FONT_HD, color: c.mid, charSpacing: 0.3, margin: 0, valign: 'middle' });
+                        s.addText(`Slide ${pageNum} of ${TOTAL_PAGES}`, { x: SW - MX - 3, y: 7.07, w: 3, h: 0.26, align: 'right', fontSize: 8.5, fontFace: FONT_MD, color: c.txt, margin: 0, valign: 'middle' });
+                    }
+
+                    // Header as on the page: a blue rule beside the kicker and title, the wordmark on
+                    // the right. Kicker, title and footer source come from the slide on the page, so
+                    // the two always say the same thing.
+                    function baseSlide(pageNum, group, title, id) {
+                        const dom = id ? document.getElementById(id) : null;
+                        if (dom) {
+                            group = domText(`#${id} .slide-subtitle`) || group;
+                            title = domText(`#${id} .slide-title-group h2`) || title;
                         }
-                    }
-
-                    function footer(s, pageNum) {
-                        s.addShape('line', { x: 0.4, y: 7.05, w: 12.53, h: 0, line: { color: CLR.border, width: 0.75 } });
-                        s.addText(`${report.brand_name || 'Brand'} Report — ${mLabel}`, { x: 0.4, y: 7.1, w: 4.2, h: 0.3, fontSize: 9, color: CLR.mid, fontFace: FONT });
-                        s.addText('Confidential @ Digifyce', { x: 4.6, y: 7.1, w: 4.13, h: 0.3, align: 'center', fontSize: 9, color: CLR.mid, fontFace: FONT });
-                        s.addText(`Page ${pageNum} of ${TOTAL_PAGES}`, { x: 9.53, y: 7.1, w: 3.4, h: 0.3, align: 'right', fontSize: 9, color: CLR.mid, fontFace: FONT });
-                    }
-
-                    function baseSlide(pageNum, group, title) {
-                        const s = pptx.addSlide();
+                        const s = newSlide();
                         s.background = { color: CLR.white };
-                        s.addShape('rect', { x: 0, y: 0, w: 8.9, h: 0.07, fill: { color: CLR.dark } });
-                        s.addShape('rect', { x: 8.9, y: 0, w: 4.43, h: 0.07, fill: { color: CLR.primary } });
-                        s.addShape('rect', { x: 0.4, y: 0.36, w: 0.07, h: 0.55, fill: { color: CLR.primary } });
-                        if (group) s.addText(group.toUpperCase(), { x: 0.6, y: 0.26, w: 8.9, h: 0.25, fontSize: 9, bold: true, color: CLR.primary, fontFace: FONT, charSpacing: 1.5 });
-                        s.addText(title, { x: 0.6, y: 0.48, w: 10.2, h: 0.5, fontSize: 21, color: CLR.dark, fontFace: FONT_HD, valign: 'middle', fit: 'shrink' });
-                        s.addText([{ text: 'DIGIFYCE', options: { color: CLR.dark } }, { text: '.', options: { color: CLR.primary } }], { x: 10.93, y: 0.48, w: 2, h: 0.5, align: 'right', fontSize: 11, bold: true, fontFace: FONT_HD, charSpacing: 2, valign: 'middle' });
-                        s.addShape('line', { x: 0.4, y: 0.98, w: 12.53, h: 0, line: { color: CLR.border, width: 1 } });
-                        footer(s, pageNum);
+                        topStrip(s, 0.06);
+                        s.addShape('rect', { x: MX, y: 0.4, w: 0.048, h: 0.64, fill: { color: CLR.blue }, line: { type: 'none' } });
+                        if (group) s.addText(group.toUpperCase(), { x: MX + 0.21, y: 0.4, w: 9.8, h: 0.2, fontSize: 9, fontFace: FONT_HD, color: CLR.blue, charSpacing: 1.3, margin: 0, valign: 'middle' });
+                        s.addText(title, { x: MX + 0.21, y: 0.62, w: 10.2, h: 0.42, fontSize: 23, color: CLR.dark, fontFace: FONT_HD, margin: 0, valign: 'middle', fit: 'shrink' });
+                        s.addText([{ text: 'DIGIFYCE', options: { color: CLR.dark } }, { text: '.', options: { color: CLR.blue } }], { x: SW - MX - 2.4, y: 0.66, w: 2.4, h: 0.36, align: 'right', fontSize: 12, fontFace: FONT_XB, charSpacing: 2, margin: 0, valign: 'middle' });
+                        footer(s, pageNum, dom ? domText(`#${id} .slide-footer > div:first-child`) : `${report.brand_name || 'Brand'} Report — ${mLabel}`);
                         return s;
                     }
 
                     // lowerIsBetter: a fall is good news (ad spend, spend per order), so colour it green.
-                    function changeBadge(s, x, y, w, change, lowerIsBetter) {
-                        let bg, fg, txt;
-                        if (change === null || change === undefined) { bg = CLR.bg; fg = CLR.mid; txt = '—'; }
-                        else if (change === 0) { bg = CLR.blueBg; fg = CLR.blue; txt = 'FLAT'; }
-                        else {
-                            txt = `${change > 0 ? '+' : ''}${change}%`;
-                            const good = lowerIsBetter ? change < 0 : change > 0;
-                            bg = good ? CLR.greenBg : CLR.redBg; fg = good ? CLR.green : CLR.red;
-                            if (lowerIsBetter === 'neutral') { bg = CLR.blueBg; fg = CLR.blue; }
-                        }
-                        s.addShape('roundRect', { x, y, w, h: 0.28, rectRadius: 0.06, fill: { color: bg } });
-                        s.addText(txt, { x, y, w, h: 0.28, align: 'center', valign: 'middle', fontSize: 8.5, bold: true, color: fg, fontFace: FONT });
+                    function changeColors(change, lowerIsBetter) {
+                        if (change === null || change === undefined) return { bg: CLR.bg, fg: CLR.mid, txt: '—' };
+                        if (lowerIsBetter === 'neutral' || change === 0) return { bg: CLR.blueBg, fg: CLR.blue, txt: change === 0 ? 'FLAT' : `${change > 0 ? '+' : ''}${change}%` };
+                        const good = lowerIsBetter ? change <= 0 : change >= 0;
+                        return { bg: good ? CLR.greenBg : CLR.redBg, fg: good ? CLR.green : CLR.red, txt: `${change > 0 ? '+' : ''}${change}%` };
                     }
 
-                    // tiles: [{label, value, change, compareText, note, accent}]
-                    function statTiles(s, tiles, startX, startY, totalW, cols) {
-                        cols = cols || 3;
-                        const gap = 0.22;
+                    // KPI tiles as on the page: white card, soft shadow, a 4px rule along the top (blue to
+                    // teal on the headline tiles, navy on the rest), label, big figure, and a footnote row
+                    // with the change pill on the right.
+                    // tiles: [{label, value, change, compareText, note, accent, lowerIsBetter}]
+                    function statTiles(s, tiles, startX, startY, totalW, cols, opts) {
+                        cols = cols || 3; opts = opts || {};
+                        const gap = opts.gap || 0.19;
                         const tileW = (totalW - gap * (cols - 1)) / cols;
-                        const tileH = 1.35;
+                        const tileH = opts.tileH || 1.42;
                         tiles.forEach((t, i) => {
                             const col = i % cols, row = Math.floor(i / cols);
                             const x = startX + col * (tileW + gap);
-                            const y = startY + row * (tileH + gap);
-                            accentBox(s, x, y, tileW, tileH, t.accent || CLR.primary, 'left');
-                            s.addText(t.label.toUpperCase(), { x: x + 0.18, y: y + 0.12, w: tileW - 1.25, h: 0.3, fontSize: 8.5, bold: true, color: CLR.mid, fontFace: FONT });
-                            if (t.change !== undefined) changeBadge(s, x + tileW - 1.1, y + 0.1, 0.95, t.change, t.lowerIsBetter);
-                            s.addText(t.value, { x: x + 0.18, y: y + 0.42, w: tileW - 0.36, h: 0.48, fontSize: 20, color: CLR.dark, fontFace: FONT_HD });
+                            const y = startY + row * (tileH + (opts.rowGap || gap));
+                            card(s, x, y, tileW, tileH);
+                            cardBand(s, x, y, tileW, tileH, 'top', 0.048, (t.accent === CLR.primary || t.accent === 'accent') ? 'accent' : '#0B1B33');
+                            s.addText(t.label.toUpperCase(), { x: x + 0.21, y: y + 0.22, w: tileW - 0.42, h: 0.2, fontSize: 8.5, fontFace: FONT_HD, color: CLR.mid, charSpacing: 0.8, margin: 0, valign: 'middle' });
+                            s.addText(t.value, { x: x + 0.21, y: y + 0.44, w: tileW - 0.42, h: 0.5, fontSize: opts.valueSize || 25, color: t.valueColor || CLR.dark, fontFace: FONT_HD, margin: 0, valign: 'middle', fit: 'shrink' });
                             const sub = t.compareText || t.note;
-                            if (sub) s.addText(sub, { x: x + 0.18, y: y + 0.98, w: tileW - 0.36, h: 0.3, fontSize: 8.5, color: CLR.mid, fontFace: FONT });
+                            let pillW = 0;
+                            if (t.change !== undefined) {
+                                const c = changeColors(t.change, t.lowerIsBetter);
+                                pillW = 0.2 + c.txt.length * 0.075;
+                                pill(s, x + tileW - 0.21 - pillW, y + tileH - 0.43, pillW, 0.24, c.txt, c.bg, c.fg, 8.5);
+                            }
+                            if (sub) s.addText(sub, { x: x + 0.21, y: y + 0.98, w: tileW - 0.42 - (pillW ? pillW + 0.08 : 0), h: tileH - 1.12, fontSize: 9, fontFace: FONT, color: CLR.mid, margin: 0, valign: pillW ? 'bottom' : 'top', lineSpacingMultiple: 1.05 });
                         });
+                        const rows = Math.ceil(tiles.length / cols);
+                        return rows * tileH + (rows - 1) * (opts.rowGap || gap);
                     }
 
-                    function calloutBox(s, text, y, accent) {
-                        const h = 0.55;
-                        accentBox(s, 0.4, y, 12.53, h, accent || CLR.primary, 'left');
-                        s.addText(text, { x: 0.65, y, w: 12.2, h, fontSize: 10.5, bold: true, color: CLR.dark, fontFace: FONT, valign: 'middle' });
+                    // Callout: pale blue fading to white, with the 4px blue rule on the left.
+                    function calloutBox(s, text, y, opts) {
+                        opts = opts || {};
+                        const x = opts.x || MX, w = opts.w || CW;
+                        const h = opts.h || Math.max(0.5, 0.24 + estLines(text, w - 0.45, 10) * lineH(10, 1.15));
+                        paintedBox(s, x, y, w, h, 0.12, 'softBlue', { leftRule: '#1F4FD8' });
+                        s.addText(text, { x: x + 0.24, y, w: w - 0.4, h, fontSize: 10, color: CLR.dark, fontFace: FONT_MD, valign: 'middle', margin: 0, lineSpacingMultiple: 1.15 });
+                        return h;
                     }
+                    const noteText = (s, text, x, y, w, opts) => {
+                        if (!text) return 0;
+                        const fs = (opts && opts.fontSize) || 9;
+                        const h = 0.06 + estLines(text, w, fs) * lineH(fs, 1.2);
+                        s.addText(text, Object.assign({ x, y, w, h, fontSize: fs, color: CLR.mid, fontFace: FONT, valign: 'top', margin: 0, lineSpacingMultiple: 1.2 }, opts || {}));
+                        return h;
+                    };
 
+                    const isNumLike = (v) => /^[+\-−]?\s?[₹$€£]?\s?[\d,]+(\.\d+)?\s?(%|x|pp)?$/i.test(String(v).trim());
+                    const isBlank = (v) => /^(—|-|–|)$/.test(String(v).trim());
+                    function autoColW(headers, rows, w) {
+                        const wt = headers.map((h, ci) => {
+                            const longest = Math.max(h.length * 0.85, ...rows.map(r => String(r[ci] == null ? '' : r[ci]).length));
+                            return Math.min(46, Math.max(6, longest)) + 3;
+                        });
+                        const sum = wt.reduce((a, b) => a + b, 0);
+                        return wt.map(v => w * v / sum);
+                    }
+                    // Tables as on the page: a navy header band with rounded top corners, white type in
+                    // small caps-style tracking, zebra rows with hairlines, numbers right-aligned, and
+                    // total rows on pale blue. Returns the table's height.
+                    // opts: {fontSize, rowH, colW, align[], totals[], firstColStrong, measureOnly}
+                    function renderTable(s, x, y, w, headers, rows, cellStyle, opts) {
+                        opts = opts || {};
+                        const fs = opts.fontSize || 10, hdrH = 0.36, minRow = opts.rowH || 0.38;
+                        const right = headers.map((h, ci) => opts.align ? opts.align[ci] === 'right'
+                            : (ci > 0 && rows.length > 0 && rows.some(r => isNumLike(r[ci])) && rows.every(r => isNumLike(r[ci]) || isBlank(r[ci]))));
+                        const colW = opts.colW || autoColW(headers, rows, w);
+                        const rowHs = rows.map(r => Math.max(minRow, 0.14 + Math.max(...r.map((c, ci) => estLines(c, colW[ci] - 0.2, fs))) * lineH(fs, 1.05)));
+                        const height = hdrH + rowHs.reduce((a, b) => a + b, 0);
+                        if (opts.measureOnly) return height;
+                        s.addShape('roundRect', { x, y, w, h: height, rectRadius: 0.14, fill: { color: CLR.white }, line: { color: CLR.border, width: 0.75 } });
+                        s.addShape('roundRect', { x, y, w, h: hdrH, rectRadius: 0.14, fill: { color: CLR.navy }, line: { type: 'none' } });
+                        s.addShape('rect', { x, y: y + hdrH / 2, w, h: hdrH / 2, fill: { color: CLR.navy }, line: { type: 'none' } });
+                        const none = { type: 'none' };
+                        const head = headers.map((h, ci) => ({ text: h.toUpperCase(), options: { fontFace: FONT_HD, fontSize: 8, color: CLR.white, charSpacing: 0.8, align: right[ci] ? 'right' : 'left', valign: 'middle', border: [none, none, none, none] } }));
+                        const body = rows.map((r, ri) => r.map((c, ci) => {
+                            const total = opts.totals && opts.totals[ri];
+                            const last = ri === rows.length - 1;
+                            const base = {
+                                fontFace: total || (ci === 0 && opts.firstColStrong !== false) ? FONT_HD : FONT, fontSize: fs,
+                                color: total || ci === 0 ? CLR.dark : CLR.body, align: right[ci] ? 'right' : 'left', valign: 'middle',
+                                fill: { color: total ? CLR.blueBg : (ri % 2 ? CLR.zebra : CLR.white) },
+                                border: [none, none, last ? none : { type: 'solid', color: CLR.rowLine, pt: 0.75 }, none]
+                            };
+                            const st = cellStyle ? cellStyle(ri, ci, c) : null;
+                            return { text: String(c), options: Object.assign(base, st || {}) };
+                        }));
+                        s.addTable([head, ...body], { x, y, w, colW, rowH: [hdrH, ...rowHs], autoPage: false, margin: [3, 9, 3, 9], valign: 'middle' });
+                        return height;
+                    }
+                    // Change columns: coloured figures, as in the page's tables.
                     function pctCellStyle(value) {
                         if (typeof value !== 'string') return null;
-                        if (value.startsWith('+')) return { fill: { color: CLR.greenBg }, color: CLR.green, bold: true };
-                        if (/^-/.test(value)) return { fill: { color: CLR.redBg }, color: CLR.red, bold: true };
-                        if (/flat/i.test(value)) return { fill: { color: CLR.blueBg }, color: CLR.blue, bold: true };
+                        if (value.startsWith('+')) return { color: CLR.green, fontFace: FONT_HD };
+                        if (/^[-−]/.test(value)) return { color: CLR.red, fontFace: FONT_HD };
+                        if (/flat/i.test(value)) return { color: CLR.blue, fontFace: FONT_HD };
                         return null;
                     }
-
                     function roasCellStyle(value) {
                         const n = parseFloat(value);
                         if (isNaN(n)) return null;
-                        if (n >= 3.5) return { fill: { color: CLR.greenBg }, color: CLR.green, bold: true };
-                        if (n >= 2) return { fill: { color: CLR.blueBg }, color: CLR.blue, bold: true };
-                        return { fill: { color: CLR.redBg }, color: CLR.red, bold: true };
+                        if (n >= 3.5) return { color: CLR.green, fontFace: FONT_HD };
+                        if (n >= 2) return { color: CLR.blue, fontFace: FONT_HD };
+                        return { color: CLR.red, fontFace: FONT_HD };
+                    }
+                    // Reads one of the page's tables: header labels, cell text, which columns are numeric
+                    // (th.num) and which rows are totals (tr.total).
+                    function domTable(id) {
+                        const t = document.getElementById(id);
+                        if (!t) return null;
+                        const ths = [...t.querySelectorAll('thead th')];
+                        const trs = [...t.querySelectorAll('tbody tr')].filter(tr => tr.cells.length === ths.length);
+                        return {
+                            headers: ths.map(th => th.textContent.trim()),
+                            align: ths.map(th => th.classList.contains('num') ? 'right' : 'left'),
+                            rows: trs.map(tr => [...tr.cells].map(td => td.textContent.trim() || '—')),
+                            totals: trs.map(tr => tr.classList.contains('total')),
+                            trs
+                        };
                     }
 
-                    function renderTable(s, x, y, w, headers, rows, cellStyle) {
-                        const tableRows = [headers.map(h => ({ text: h.toUpperCase(), options: { bold: true, color: CLR.dark, fill: { color: CLR.bg }, fontSize: 9, fontFace: FONT } }))]
-                            .concat(rows.map((r, ri) => r.map((c, ci) => {
-                                const styled = cellStyle ? cellStyle(ri, ci, c) : null;
-                                const base = { fontSize: 9.5, color: CLR.dark, fontFace: FONT, fill: { color: ri % 2 === 0 ? CLR.white : 'FBFCFE' } };
-                                return { text: String(c), options: Object.assign(base, styled || {}) };
-                            })));
-                        s.addTable(tableRows, { x, y, w, autoPage: false, border: { type: 'solid', color: CLR.border, pt: 0.5 }, valign: 'middle' });
-                    }
-
+                    // A table centred in the content area (as the page centres it), with an optional
+                    // note under it and an optional callout pinned to the bottom.
                     function tableSlide(pageNum, group, title, headers, rows, opts) {
                         opts = opts || {};
-                        const s = baseSlide(pageNum, group, title);
+                        const s = baseSlide(pageNum, group, title, opts.id);
                         if (!rows.length) {
-                            s.addText(opts.emptyMsg || 'No data available for this period.', { x: 0.4, y: 1.5, w: 12.53, h: 0.5, fontSize: 13, color: CLR.mid, fontFace: FONT, italic: true });
+                            s.addText(opts.emptyMsg || 'No data available for this period.', { x: MX, y: 1.5, w: CW, h: 0.5, fontSize: 13, color: CLR.mid, fontFace: FONT, italic: true });
                             return s;
                         }
-                        renderTable(s, 0.4, 1.2, 12.53, headers, rows, opts.cellStyle);
-                        if (opts.calloutText) calloutBox(s, opts.calloutText, 6.5, opts.calloutAccent);
+                        const calloutH = opts.calloutText ? Math.max(0.5, 0.24 + estLines(opts.calloutText, CW - 0.45, 10) * lineH(10, 1.15)) : 0;
+                        const bottom = AREA_BOT - (calloutH ? calloutH + 0.22 : 0);
+                        const tOpts = Object.assign({}, opts.tableOpts || {});
+                        const th = renderTable(s, MX, 0, CW, headers, rows, opts.cellStyle, Object.assign({ measureOnly: true }, tOpts));
+                        const noteH = opts.note ? 0.12 + estLines(opts.note, CW, 9) * lineH(9, 1.2) : 0;
+                        const y = Math.max(AREA_TOP, AREA_TOP + (bottom - AREA_TOP - th - noteH) / 2);
+                        renderTable(s, MX, y, CW, headers, rows, opts.cellStyle, tOpts);
+                        if (opts.note) noteText(s, opts.note, MX, y + th + 0.12, CW);
+                        if (calloutH) calloutBox(s, opts.calloutText, AREA_BOT - calloutH, { h: calloutH });
                         return s;
                     }
 
-                    // A left card of label/value diagnostic rows (funnel / cohort style) + description text.
-                    function diagnosticsCard(s, x, y, w, h, title, runs) {
-                        accentBox(s, x, y, w, h, CLR.dark, 'full');
-                        s.addText(title, { x: x + 0.25, y: y + 0.2, w: w - 0.5, h: 0.3, fontSize: 10.5, bold: true, color: CLR.dark, fontFace: FONT });
-                        s.addText(runs, { x: x + 0.25, y: y + 0.6, w: w - 0.5, h: h - 0.85, fontFace: FONT, valign: 'top', lineSpacingMultiple: 1.3 });
-                    }
-
-                    // cards: [{label, accent, rows:[[k,v],...], note}] — card height is derived
-                    // from the actual row count (+ room for a note, if any) instead of a fixed
-                    // constant, so a typical 3-stat card isn't left with acres of empty border.
-                    function metricCardsSlide(pageNum, group, title, cards, calloutText) {
-                        const s = baseSlide(pageNum, group, title);
+                    // Channel cards as on the page (organic, owned media, marketplaces): white card, short
+                    // coloured rule, title, then label / figure pairs; sales figures in green. Two or fewer
+                    // cards keep the page's fixed 320px width and sit in the middle.
+                    // cards: [{label, accent, rows:[[k, v, green]]}]
+                    function metricCardsSlide(pageNum, group, title, cards, calloutText, id) {
+                        const s = baseSlide(pageNum, group, title, id);
                         const n = cards.length;
-                        const gap = 0.3, startX = 0.4, startY = 1.2;
-                        const cardW = (12.53 - gap * (n - 1)) / n;
+                        const gap = n > 3 ? 0.19 : 0.24;
+                        const cardW = n > 2 ? (CW - gap * (n - 1)) / n : 3.81;
+                        const totalW = n * cardW + (n - 1) * gap;
+                        const startX = MX + (CW - totalW) / 2;
                         const maxRows = Math.max(1, ...cards.map(c => (c.rows || []).length));
-                        const hasNote = cards.some(c => c.note);
-                        const cardH = 0.75 + maxRows * 0.62 + 0.3 + (hasNote ? 1.1 : 0);
+                        const cardH = 0.26 + 0.048 + 0.14 + 0.28 + maxRows * (0.2 + 0.2 + 0.34) + 0.2;
+                        const calloutH = calloutText ? 0.5 : 0;
+                        const blockH = cardH + (calloutH ? calloutH + 0.3 : 0);
+                        const startY = Math.max(AREA_TOP, AREA_TOP + (AREA_BOT - AREA_TOP - blockH) / 2);
                         cards.forEach((c, i) => {
-                            const x = startX + i * (cardW + gap);
-                            accentBox(s, x, startY, cardW, cardH, c.accent || CLR.primary, 'full');
-                            s.addText(c.label, { x: x + 0.22, y: startY + 0.22, w: cardW - 0.44, h: 0.35, fontSize: 12, bold: true, color: c.accent || CLR.dark, fontFace: FONT });
-                            let ry = startY + 0.75;
-                            (c.rows || []).forEach(([k, v]) => {
-                                s.addText(k, { x: x + 0.22, y: ry, w: cardW - 0.44, h: 0.24, fontSize: 9, color: CLR.mid, fontFace: FONT });
-                                s.addText(String(v), { x: x + 0.22, y: ry + 0.22, w: cardW - 0.44, h: 0.34, fontSize: 15, bold: true, color: CLR.dark, fontFace: FONT });
-                                ry += 0.62;
+                            const x = startX + i * (cardW + gap), pad = 0.26;
+                            card(s, x, startY, cardW, cardH);
+                            s.addShape('roundRect', { x: x + pad, y: startY + pad, w: 0.38, h: 0.048, rectRadius: 0.024, fill: { color: hex(c.accent || CLR.primary) }, line: { type: 'none' } });
+                            s.addText(c.label, { x: x + pad, y: startY + pad + 0.15, w: cardW - pad * 2, h: 0.28, fontSize: 12, fontFace: FONT_HD, color: CLR.dark, margin: 0, valign: 'middle' });
+                            let ry = startY + pad + 0.15 + 0.28 + 0.2;
+                            (c.rows || []).forEach(([k, v, green]) => {
+                                s.addText(k, { x: x + pad, y: ry, w: cardW - pad * 2, h: 0.2, fontSize: 9.5, color: CLR.mid, fontFace: FONT, margin: 0, valign: 'middle' });
+                                s.addText(String(v), { x: x + pad, y: ry + 0.21, w: cardW - pad * 2, h: 0.34, fontSize: 17, color: green ? CLR.green : CLR.dark, fontFace: FONT_HD, margin: 0, valign: 'middle', fit: 'shrink' });
+                                ry += 0.74;
                             });
-                            if (c.note) s.addText(c.note, { x: x + 0.22, y: startY + cardH - 1.15, w: cardW - 0.44, h: 1.0, fontSize: 8.5, color: CLR.mid, fontFace: FONT, valign: 'top' });
                         });
-                        if (calloutText) calloutBox(s, calloutText, startY + cardH + 0.2, CLR.primary);
+                        if (calloutText) calloutBox(s, calloutText, startY + cardH + 0.3, { h: calloutH });
                         return s;
                     }
 
-                    // cards: [{title, body}] plain bordered cards (creatives, strategy steps, inferences...)
-                    function narrativeCardsSlide(pageNum, group, title, cards, opts) {
-                        opts = opts || {};
-                        const s = baseSlide(pageNum, group, title);
+                    // Numbered cards as on the page (insights, recommendations, deep-dive steps): white
+                    // card, a rounded-square badge with the gradient, title and body beside it; two
+                    // columns, the whole grid centred in the space it has.
+                    // cards: [{title, body}]
+                    function numberedCards(s, cards, top, bottom, badgePaint) {
+                        const cols = 2, gapX = 0.29, gapY = 0.38, cardW = (CW - gapX) / cols;
+                        const pad = 0.29, badge = 0.43, textW = cardW - pad * 2 - badge - 0.19;
+                        const hOf = (c) => Math.max(badge, 0.24 + 0.06 + estLines(c.body, textW, 10) * lineH(10, 1.3)) + 0.33 * 2;
+                        const rowHs = [];
+                        for (let i = 0; i < cards.length; i += cols) rowHs.push(Math.max(...cards.slice(i, i + cols).map(hOf)));
+                        const total = rowHs.reduce((a, b) => a + b, 0) + gapY * (rowHs.length - 1);
+                        let y = Math.max(top, top + (bottom - top - total) / 2);
+                        rowHs.forEach((rh, r) => {
+                            cards.slice(r * cols, r * cols + cols).forEach((c, j) => {
+                                const x = MX + j * (cardW + gapX), n = r * cols + j + 1;
+                                card(s, x, y, cardW, rh);
+                                paintedBox(s, x + pad, y + (rh - badge) / 2, badge, badge, 0.107, badgePaint);
+                                s.addText(String(n), { x: x + pad, y: y + (rh - badge) / 2, w: badge, h: badge, align: 'center', valign: 'middle', fontSize: 12, fontFace: FONT_XB, color: CLR.white, margin: 0 });
+                                const tx = x + pad + badge + 0.19;
+                                const bodyH = estLines(c.body, textW, 10) * lineH(10, 1.3) + 0.04;
+                                const blockH = 0.24 + 0.06 + bodyH;
+                                const ty = y + (rh - blockH) / 2;
+                                s.addText(c.title || '', { x: tx, y: ty, w: textW, h: 0.24, fontSize: 11.5, fontFace: FONT_HD, color: CLR.dark, margin: 0, valign: 'middle' });
+                                s.addText(c.body || '', { x: tx, y: ty + 0.3, w: textW, h: bodyH, fontSize: 10, color: CLR.body, fontFace: FONT, margin: 0, valign: 'top', lineSpacingMultiple: 1.3 });
+                            });
+                            y += rh + gapY;
+                        });
+                    }
+                    function numberedCardsSlide(pageNum, group, title, id, cards, badgePaint) {
+                        const s = baseSlide(pageNum, group, title, id);
                         if (!cards.length) {
-                            s.addText('No data available for this period.', { x: 0.4, y: 1.5, w: 12.53, h: 0.5, fontSize: 13, color: CLR.mid, fontFace: FONT, italic: true });
+                            s.addText('No data available for this period.', { x: MX, y: 1.5, w: CW, h: 0.5, fontSize: 13, color: CLR.mid, fontFace: FONT, italic: true });
                             return s;
                         }
-                        const cols = cards.length > 4 ? 3 : 2;
-                        const gap = 0.3, startX = 0.4, startY = 1.2;
-                        const cardW = (12.53 - gap * (cols - 1)) / cols;
-                        const cardH = cols === 3 ? 2.75 : 2.55;
-                        cards.forEach((c, i) => {
-                            const col = i % cols, row = Math.floor(i / cols);
-                            const x = startX + col * (cardW + gap);
-                            const y = startY + row * (cardH + gap);
-                            accentBox(s, x, y, cardW, cardH, CLR.border, 'plain');
-                            let titleX = x + 0.18, titleW = cardW - 0.36;
-                            if (opts.numbered) {
-                                const badgeSize = 0.32;
-                                s.addShape('ellipse', { x: x + 0.18, y: y + 0.16, w: badgeSize, h: badgeSize, fill: { color: opts.badgeColor || CLR.primary } });
-                                s.addText(String(i + 1), { x: x + 0.18, y: y + 0.16, w: badgeSize, h: badgeSize, align: 'center', valign: 'middle', fontSize: 11, bold: true, color: CLR.white, fontFace: FONT });
-                                titleX = x + 0.18 + badgeSize + 0.15;
-                                titleW = cardW - 0.36 - badgeSize - 0.15;
-                            }
-                            s.addText(c.title || '', { x: titleX, y: y + 0.14, w: titleW, h: 0.4, fontSize: 11.5, bold: true, color: CLR.dark, fontFace: FONT, valign: 'middle' });
-                            // Vertically centered rather than top-anchored: AI-generated body
-                            // text varies in length, and centering avoids a slab of dead space
-                            // under short paragraphs without needing to guess an exact height.
-                            s.addText(c.body || '', { x: x + 0.18, y: y + 0.62, w: cardW - 0.36, h: cardH - 0.78, fontSize: 9.5, color: CLR.mid, fontFace: FONT, valign: 'middle' });
-                        });
+                        numberedCards(s, cards, AREA_TOP, AREA_BOT, badgePaint);
                         return s;
                     }
 
-                    // A single social-ad mockup card, matching the reference deck exactly: ONE
-                    // solid-bordered card contains everything — rank tag, filename, avatar/brand
-                    // row, optional ad copy, product/CTA row, a divider, and CTR/CPA stat rows.
-                    // The dashed border is reserved for the media pane alone — that's the only
-                    // placeholder; every other element here is fixed template chrome.
+                    // A single social-ad mockup card: rank tag, ad name, avatar/brand row, optional
+                    // ad copy, the creative, product/CTA row, a divider, and the stat rows — all in one
+                    // white card, like the page's ad mockups.
                     // c: { rankLabel, name, brandInitials, brandName, body, cta, ctr, cpa, placeholder }
                     function creativeCard(s, x, y, w, h, c) {
-                        accentBox(s, x, y, w, h, CLR.border, 'plain');
-                        const pad = 0.22, ix = x + pad, iw = w - pad * 2;
+                        card(s, x, y, w, h);
+                        const pad = 0.2, ix = x + pad, iw = w - pad * 2;
                         let cy = y + pad;
 
-                        s.addText(c.rankLabel, { x: ix, y: cy, w: iw, h: 0.2, fontSize: 9.5, bold: true, color: CLR.primary, fontFace: FONT });
-                        cy += 0.24;
+                        s.addText(c.rankLabel, { x: ix, y: cy, w: iw, h: 0.2, fontSize: 9, fontFace: FONT_HD, color: CLR.primary, charSpacing: 0.6, margin: 0, valign: 'middle' });
+                        cy += 0.27;
 
                         if (c.placeholder) {
                             s.addText(c.name, { x: ix, y: cy, w: iw, h: (y + h - pad) - cy, align: 'center', valign: 'middle', fontSize: 10.5, italic: true, color: CLR.mid, fontFace: FONT });
                             return;
                         }
 
-                        s.addText(c.name, { x: ix, y: cy, w: iw, h: 0.4, fontSize: 12.5, bold: true, color: CLR.dark, fontFace: FONT, valign: 'top' });
+                        s.addText(c.name, { x: ix, y: cy, w: iw, h: 0.4, fontSize: 11.5, fontFace: FONT_HD, color: CLR.dark, margin: 0, valign: 'top' });
                         cy += 0.46;
 
-                        const avatarSize = 0.32;
-                        s.addShape('ellipse', { x: ix, y: cy, w: avatarSize, h: avatarSize, fill: { color: CLR.dark } });
-                        s.addText(c.brandInitials, { x: ix, y: cy, w: avatarSize, h: avatarSize, align: 'center', valign: 'middle', fontSize: 9, bold: true, color: CLR.white, fontFace: FONT });
-                        s.addText(c.brandName, { x: ix + avatarSize + 0.12, y: cy - 0.02, w: iw - avatarSize - 0.12, h: 0.22, fontSize: 10, bold: true, color: CLR.dark, fontFace: FONT });
-                        s.addText('Sponsored', { x: ix + avatarSize + 0.12, y: cy + 0.16, w: iw - avatarSize - 0.12, h: 0.18, fontSize: 8, color: CLR.mid, fontFace: FONT });
-                        cy += avatarSize + 0.16;
+                        const avatarSize = 0.31;
+                        const avKey = 'avatar';
+                        const avData = imgCache[avKey] || (imgCache[avKey] = canvasImg(avatarSize, avatarSize, (ctx, aw, ah) => { ctx.beginPath(); ctx.arc(aw / 2, ah / 2, aw / 2, 0, Math.PI * 2); ctx.fillStyle = PAINT.blue(ctx, aw, ah); ctx.fill(); }));
+                        s.addImage({ data: avData, x: ix, y: cy, w: avatarSize, h: avatarSize });
+                        s.addText(c.brandInitials, { x: ix, y: cy, w: avatarSize, h: avatarSize, align: 'center', valign: 'middle', fontSize: 8.5, fontFace: FONT_XB, color: CLR.white, margin: 0 });
+                        s.addText(c.brandName, { x: ix + avatarSize + 0.1, y: cy - 0.01, w: iw - avatarSize - 0.1, h: 0.19, fontSize: 10, fontFace: FONT_HD, color: CLR.dark, margin: 0, valign: 'middle' });
+                        s.addText('Sponsored', { x: ix + avatarSize + 0.1, y: cy + 0.17, w: iw - avatarSize - 0.1, h: 0.15, fontSize: 7.5, color: CLR.mid, fontFace: FONT, margin: 0, valign: 'middle' });
+                        cy += avatarSize + 0.14;
 
                         if (c.body) {
-                            s.addText(c.body, { x: ix, y: cy, w: iw, h: 0.5, fontSize: 9, color: CLR.mid, fontFace: FONT, valign: 'top', lineSpacingMultiple: 1.25 });
+                            s.addText(c.body, { x: ix, y: cy, w: iw, h: 0.5, fontSize: 9, color: CLR.body, fontFace: FONT, valign: 'top', margin: 0, lineSpacingMultiple: 1.2 });
                             cy += 0.56;
                         }
 
@@ -2883,155 +3049,179 @@
                         const statH = 0.24;
                         let by = boxBottom - statH;
                         (c.stats || [['CPA', c.cpa], ['CTR', c.ctr]]).forEach(([label, val]) => {
-                            s.addText(label, { x: ix, y: by, w: iw * 0.5, h: statH, fontSize: 9.5, color: CLR.mid, fontFace: FONT, valign: 'middle' });
-                            s.addText(String(val), { x: ix + iw * 0.5, y: by, w: iw * 0.5, h: statH, align: 'right', fontSize: 10.5, bold: true, color: CLR.dark, fontFace: FONT, valign: 'middle' });
+                            s.addText(label, { x: ix, y: by, w: iw * 0.5, h: statH, fontSize: 9.5, color: CLR.mid, fontFace: FONT, valign: 'middle', margin: 0 });
+                            s.addText(String(val), { x: ix + iw * 0.5, y: by, w: iw * 0.5, h: statH, align: 'right', fontSize: 10, fontFace: FONT_HD, color: CLR.dark, valign: 'middle', margin: 0 });
                             by -= statH;
                         });
                         s.addShape('line', { x: ix, y: by + 0.08, w: iw, h: 0, line: { color: CLR.border, width: 0.75 } });
 
                         let mediaBottom = by - 0.06;
                         if (c.cta) {
-                            const ctaH = 0.32, ctaW = 1.05;
+                            const ctaH = 0.3, ctaW = 1.0;
                             const ctaY = by - 0.06 - ctaH;
-                            s.addShape('roundRect', { x: ix + iw - ctaW, y: ctaY, w: ctaW, h: ctaH, rectRadius: 0.06, fill: { color: CLR.primary } });
-                            s.addText(c.cta, { x: ix + iw - ctaW, y: ctaY, w: ctaW, h: ctaH, align: 'center', valign: 'middle', fontSize: 8.5, bold: true, color: CLR.white, fontFace: FONT });
-                            s.addText(c.name, { x: ix, y: ctaY, w: iw - ctaW - 0.15, h: ctaH, valign: 'middle', fontSize: 9.5, bold: true, color: CLR.dark, fontFace: FONT });
+                            s.addShape('roundRect', { x: ix + iw - ctaW, y: ctaY, w: ctaW, h: ctaH, rectRadius: 0.07, fill: { color: CLR.primary }, line: { type: 'none' }, shadow: { type: 'outer', color: '1F4FD8', opacity: 0.3, blur: 5, offset: 2, angle: 90 } });
+                            s.addText(c.cta, { x: ix + iw - ctaW, y: ctaY, w: ctaW, h: ctaH, align: 'center', valign: 'middle', fontSize: 8.5, fontFace: FONT_HD, color: CLR.white, margin: 0 });
+                            s.addText(c.name, { x: ix, y: ctaY, w: iw - ctaW - 0.15, h: ctaH, valign: 'middle', fontSize: 9, fontFace: FONT_HD, color: CLR.dark, margin: 0 });
                             mediaBottom = ctaY;
                         }
 
-                        const mediaH = mediaBottom - 0.15 - cy;
+                        const mediaH = mediaBottom - 0.12 - cy;
                         if (mediaH > 0.3) mediaPane(s, ix, cy, iw, mediaH, c.image);
                     }
 
                     // cards: [{rankLabel, name, body, cta, ctr, cpa, placeholder}] — always laid
-                    // out in as many equal-width columns as there are cards (fixed 3-across for
-                    // creative slots, unlike the generic narrativeCardsSlide 2/3-col heuristic).
-                    function creativeCardsSlide(pageNum, group, title, cards) {
-                        const s = baseSlide(pageNum, group, title);
-                        const n = cards.length, gap = 0.3, startX = 0.4, startY = 1.2, cardH = 5.55;
-                        const cardW = (12.53 - gap * (n - 1)) / n;
+                    // out in as many equal-width columns as there are cards.
+                    function creativeCardsSlide(pageNum, group, title, cards, id) {
+                        const s = baseSlide(pageNum, group, title, id);
+                        const n = cards.length, gap = 0.24, cardH = AREA_BOT - AREA_TOP;
+                        const cardW = (CW - gap * (n - 1)) / n;
                         const brandInitials = initialsOf(report.brand_name), brandName = report.brand_name || 'Brand';
-                        cards.forEach((c, i) => creativeCard(s, startX + i * (cardW + gap), startY, cardW, cardH, Object.assign({ brandInitials, brandName }, c)));
+                        cards.forEach((c, i) => creativeCard(s, MX + i * (cardW + gap), AREA_TOP, cardW, cardH, Object.assign({ brandInitials, brandName }, c)));
                         return s;
                     }
 
-                    // An audit card (Meta/Google "ad structure" panels): title, a handful of
-                    // label/value facts, and a dashed snip-placeholder pane that absorbs
-                    // whatever height the facts don't need — same bottom-up sizing idea as
-                    // creativeCard's media pane, so short fact lists never leave a dead gap.
+                    // The Meta/Google "ad structure" panel: blue kicker, the top ad's picture in a dashed
+                    // frame (or "not available"), then the label/value facts.
                     // facts: [[label, value], ...]
-                    // img: the top ad's picture from loadImage(); without one the card is just the
-                    // facts, sized to them, rather than an empty placeholder box.
                     function auditCard(s, x, y, w, h, title, img, facts) {
-                        const rowH = 0.4;
-                        const factsH = facts.length * rowH;
-                        if (!img) h = 0.25 + 0.42 + factsH + 0.25;
-                        accentBox(s, x, y, w, h, CLR.dark, 'full');
-                        const pad = 0.25, ix = x + pad, iw = w - pad * 2;
+                        const pad = 0.24, ix = x + pad, iw = w - pad * 2;
+                        const factHs = facts.map(([label, value]) => estLines(`${label}:  ${value}`, iw, 10) * lineH(10, 1.15) + 0.12);
+                        const factsH = factHs.reduce((a, b) => a + b, 0);
+                        card(s, x, y, w, h);
                         let cy = y + pad;
-                        s.addText(title, { x: ix, y: cy, w: iw, h: 0.28, fontSize: 10.5, bold: true, color: CLR.dark, fontFace: FONT });
-                        cy += 0.42;
-
-                        const snipH = (y + h - pad) - cy - factsH - 0.12;
-                        if (img && snipH > 0.3) mediaPane(s, ix, cy, iw, snipH, img);
-
+                        s.addText(title, { x: ix, y: cy, w: iw, h: 0.22, fontSize: 9.5, fontFace: FONT_HD, color: CLR.blue, charSpacing: 0.6, margin: 0, valign: 'middle' });
+                        cy += 0.34;
+                        const snipH = (y + h - pad) - cy - factsH - 0.14;
+                        if (snipH > 0.3) mediaPane(s, ix, cy, iw, snipH, img, true);
                         let fy = y + h - pad - factsH;
-                        facts.forEach(([label, value]) => {
-                            s.addText(label, { x: ix, y: fy, w: 1.9, h: rowH, fontSize: 9.5, color: CLR.mid, fontFace: FONT, valign: 'middle' });
-                            s.addText(value, { x: ix + 1.9, y: fy, w: iw - 1.9, h: rowH, fontSize: 9.5, bold: true, color: CLR.dark, fontFace: FONT, valign: 'middle' });
-                            fy += rowH;
+                        facts.forEach(([label, value], i) => {
+                            s.addText([
+                                { text: label + ':  ', options: { color: CLR.mid, fontSize: 9.5, fontFace: FONT } },
+                                { text: value, options: { color: CLR.dark, fontSize: 10, fontFace: FONT_HD } }
+                            ], { x: ix, y: fy, w: iw, h: factHs[i], valign: 'middle', margin: 0, lineSpacingMultiple: 1.05 });
+                            fy += factHs[i];
                         });
                     }
 
-                    // A Google search-ad mockup card: rank tag, headline/description copy, a
-                    // dashed snip-placeholder pane, and a Clicks/ROAS footer — the search-ad
-                    // equivalent of creativeCard, laid out fixed 3-across like it.
-                    // c: { rankLabel, headline, description, clicks, roas, isShoppingCard, placeholder }
+                    // A Google search-ad mockup card: rank tag, headline/description copy and a
+                    // Clicks/ROAS footer — the search-ad equivalent of creativeCard.
+                    // c: { rankLabel, headline, description, clicks, roas, placeholder }
                     function searchAdCard(s, x, y, w, h, c) {
-                        accentBox(s, x, y, w, h, CLR.border, 'plain');
+                        card(s, x, y, w, h);
                         const pad = 0.22, ix = x + pad, iw = w - pad * 2;
                         let cy = y + pad;
 
-                        s.addText(c.rankLabel, { x: ix, y: cy, w: iw, h: 0.2, fontSize: 9.5, bold: true, color: CLR.purple, fontFace: FONT });
-                        cy += 0.26;
+                        s.addText(c.rankLabel, { x: ix, y: cy, w: iw, h: 0.2, fontSize: 9, fontFace: FONT_HD, color: CLR.purple, charSpacing: 0.6, margin: 0, valign: 'middle' });
+                        cy += 0.3;
 
                         if (c.placeholder) {
                             s.addText(c.headline, { x: ix, y: cy, w: iw, h: (y + h - pad) - cy, align: 'center', valign: 'middle', fontSize: 10.5, italic: true, color: CLR.mid, fontFace: FONT });
                             return;
                         }
 
-                        s.addText('Ad · Sponsored', { x: ix, y: cy, w: iw, h: 0.2, fontSize: 8.5, bold: true, color: CLR.green, fontFace: FONT });
-                        cy += 0.26;
-                        s.addText(c.headline, { x: ix, y: cy, w: iw, h: 0.4, fontSize: 12, bold: true, color: CLR.primary, fontFace: FONT, valign: 'top' });
-                        cy += 0.46;
-                        s.addText(c.description, { x: ix, y: cy, w: iw, h: 0.5, fontSize: 9, color: CLR.mid, fontFace: FONT, valign: 'top', lineSpacingMultiple: 1.25 });
+                        s.addText('Ad · Sponsored', { x: ix, y: cy, w: iw, h: 0.2, fontSize: 8.5, fontFace: FONT_HD, color: CLR.green, margin: 0, valign: 'middle' });
+                        cy += 0.28;
+                        s.addText(c.headline, { x: ix, y: cy, w: iw, h: 0.5, fontSize: 11.5, fontFace: FONT_HD, color: CLR.primary, valign: 'top', margin: 0, lineSpacingMultiple: 1.1 });
                         cy += 0.56;
+                        s.addText(c.description, { x: ix, y: cy, w: iw, h: 1.4, fontSize: 10, color: CLR.body, fontFace: FONT, valign: 'top', margin: 0, lineSpacingMultiple: 1.3 });
 
-                        const footH = 0.3;
+                        const footH = 0.34;
                         const footY = y + h - pad - footH;
+                        s.addShape('line', { x: ix, y: footY, w: iw, h: 0, line: { color: CLR.border, width: 0.75 } });
                         s.addText([
-                            { text: 'Clicks: ', options: { color: CLR.mid, fontSize: 9.5 } },
-                            { text: `${c.clicks}   `, options: { bold: true, color: CLR.dark, fontSize: 9.5 } },
-                            { text: 'ROAS: ', options: { color: CLR.mid, fontSize: 9.5 } },
-                            { text: c.roas, options: { bold: true, color: CLR.dark, fontSize: 9.5 } }
-                        ], { x: ix, y: footY, w: iw, h: footH, valign: 'middle', fontFace: FONT });
+                            { text: 'Clicks ', options: { color: CLR.mid, fontSize: 9.5 } },
+                            { text: `${c.clicks}   ·   `, options: { fontFace: FONT_HD, color: CLR.dark, fontSize: 9.5 } },
+                            { text: 'ROAS ', options: { color: CLR.mid, fontSize: 9.5 } },
+                            { text: c.roas, options: { fontFace: FONT_HD, color: CLR.dark, fontSize: 9.5 } }
+                        ], { x: ix, y: footY + 0.04, w: iw, h: footH - 0.04, valign: 'middle', fontFace: FONT, margin: 0 });
                     }
 
-                    function searchAdCardsSlide(pageNum, group, title, cards) {
-                        const s = baseSlide(pageNum, group, title);
-                        const n = cards.length, gap = 0.3, startX = 0.4, startY = 1.2, cardH = 5.55;
-                        const cardW = (12.53 - gap * (n - 1)) / n;
-                        cards.forEach((c, i) => searchAdCard(s, startX + i * (cardW + gap), startY, cardW, cardH, c));
+                    function searchAdCardsSlide(pageNum, group, title, cards, id) {
+                        const s = baseSlide(pageNum, group, title, id);
+                        const n = cards.length, gap = 0.24, cardH = 3.6;
+                        const cardW = (CW - gap * (n - 1)) / n;
+                        const y = AREA_TOP + (AREA_BOT - AREA_TOP - cardH) / 2;
+                        cards.forEach((c, i) => searchAdCard(s, MX + i * (cardW + gap), y, cardW, cardH, c));
                         return s;
                     }
 
                     const stripHtmlPptx = (html) => (html || '').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').trim();
 
-                    // Slide 1: Cover
-                    const cover = pptx.addSlide();
-                    cover.background = { color: CLR.dark };
-                    cover.addShape('rect', { x: 0, y: 0, w: 8.9, h: 0.09, fill: { color: CLR.primary } });
-                    cover.addShape('rect', { x: 8.9, y: 0, w: 4.43, h: 0.09, fill: { color: CLR.teal } });
-                    cover.addShape('ellipse', { x: 9.6, y: -3.2, w: 6.5, h: 6.5, fill: { color: '12295A' } });
-                    cover.addText([{ text: 'DIGIFYCE', options: { color: CLR.white } }, { text: '.', options: { color: '7FA2FF' } }], { x: 0.8, y: 0.7, w: 4, h: 0.4, fontSize: 13, bold: true, fontFace: FONT_HD, charSpacing: 3 });
-                    cover.addText('MONTHLY PERFORMANCE REPORT', { x: 0.8, y: 2.0, w: 6.2, h: 0.35, fontSize: 11, bold: true, color: '7FA2FF', fontFace: FONT, charSpacing: 3 });
-                    cover.addText(report.brand_name || 'Brand', { x: 0.8, y: 2.4, w: 6.2, h: 1.0, fontSize: 44, color: CLR.white, fontFace: FONT_HD, fit: 'shrink' });
-                    cover.addText(mLabel, { x: 0.8, y: 3.4, w: 6.2, h: 0.5, fontSize: 18, color: 'C7D3EA', fontFace: FONT });
-                    // Right panel: the month's numbers against last month, as on the page.
-                    const px = 7.3, pw = 5.25, py = 1.1, rowH = 0.56;
-                    const ph = 0.6 + coverRows.length * rowH + (barPrev ? 1.9 : 0.1);
-                    cover.addShape('roundRect', { x: px, y: py, w: pw, h: ph, rectRadius: 0.12, fill: { color: '15284A' }, line: { color: '2B4170', width: 0.75 } });
-                    cover.addText(`${mLabel.toUpperCase()} AT A GLANCE`, { x: px + 0.3, y: py + 0.2, w: pw - 0.6, h: 0.3, fontSize: 9, bold: true, color: '7FA2FF', fontFace: FONT, charSpacing: 2 });
+                    // Cover and closing background: the page's navy radial glow (top right), as a picture.
+                    const coverBg = canvasImg(SW, 7.5, (ctx, w, h) => {
+                        ctx.fillStyle = '#0D2140'; ctx.fillRect(0, 0, w, h);
+                        const cx = w * 0.85, cy = h * 0.08, rx = w * (1200 / 1120), ry = h * (520 / 630);
+                        ctx.save(); ctx.translate(cx, cy); ctx.scale(rx / ry, 1);
+                        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, ry);
+                        [[0, '#1B3A8A'], [0.3, '#142F6B'], [0.62, '#10264A'], [1, '#0D2140']].forEach(([p, c]) => g.addColorStop(p, c));
+                        ctx.fillStyle = g; ctx.fillRect(-cx * ry / rx - 1, -cy - 1, w * ry / rx + 2, h + 2); ctx.restore();
+                    }, 'image/jpeg');
+                    function darkSlide() {
+                        const s = newSlide();
+                        s.background = { color: '0D2140' };
+                        s.addImage({ data: coverBg, x: 0, y: 0, w: SW, h: 7.5 });
+                        topStrip(s, 0.07);
+                        return s;
+                    }
+                    const wordmark = (s, x, y, w, align) => s.addText([{ text: 'DIGIFYCE', options: { color: CLR.white } }, { text: '.', options: { color: '7FA2FF' } }], { x, y, w, h: 0.3, align: align || 'left', fontSize: 12.5, fontFace: FONT_XB, charSpacing: 2.6, margin: 0, valign: 'middle' });
+
+                    // Slide 1: Cover — title on the left, the month's numbers on the right, as on the page.
+                    const cover = darkSlide();
+                    const lx = 0.71, lw = 5.85;
+                    const brandLines = estLines(report.brand_name || 'Brand', lw, 50 * 1.05);
+                    const brandH = Math.min(2, brandLines) * 0.78;
+                    const leftH = 0.3 + 0.55 + 0.22 + 0.2 + brandH + 0.12 + 0.36 + 0.36 + 0.22;
+                    let ly = 0.4 + (6.75 - 0.4 - leftH) / 2;
+                    wordmark(cover, lx, ly, 4); ly += 0.3 + 0.55;
+                    cover.addText('MONTHLY PERFORMANCE REPORT', { x: lx, y: ly, w: lw, h: 0.22, fontSize: 10, fontFace: FONT_HD, color: '7FA2FF', charSpacing: 2.6, margin: 0, valign: 'middle' }); ly += 0.22 + 0.2;
+                    cover.addText(report.brand_name || 'Brand', { x: lx, y: ly, w: lw, h: brandH, fontSize: 50, fontFace: FONT_XB, color: CLR.white, margin: 0, valign: 'middle', lineSpacingMultiple: 0.95, fit: 'shrink' }); ly += brandH + 0.12;
+                    cover.addText(mLabel, { x: lx, y: ly, w: lw, h: 0.36, fontSize: 18, fontFace: FONT, color: 'C7D3EA', margin: 0, valign: 'middle' }); ly += 0.36 + 0.36;
+                    cover.addText('Prepared by the Digifyce performance team   ·   agent@digifyce.in   ·   platform.digifyce.in', { x: lx, y: ly, w: lw + 0.3, h: 0.22, fontSize: 9.5, fontFace: FONT, color: '9FB0CC', margin: 0, valign: 'middle' });
+                    // Right panel: the month's numbers against last month, then the two-bar sales chart.
+                    const px = 7.16, pw = 5.6, rowH = 0.56, pin = 0.28;
+                    const barsH = barPrev ? 0.4 + 1.1 + 0.3 : 0;
+                    const ph = 0.26 + 0.2 + 0.12 + coverRows.length * rowH + barsH + 0.26;
+                    const py = 0.4 + (6.75 - 0.4 - ph) / 2;
+                    cover.addShape('roundRect', { x: px, y: py, w: pw, h: ph, rectRadius: 0.21, fill: { color: 'FFFFFF', transparency: 94 }, line: { color: 'FFFFFF', width: 0.75, transparency: 86 } });
+                    cover.addText(`${mLabel.toUpperCase()} AT A GLANCE`, { x: px + pin, y: py + 0.26, w: pw - pin * 2, h: 0.2, fontSize: 9, fontFace: FONT_HD, color: '7FA2FF', charSpacing: 1.8, margin: 0, valign: 'middle' });
                     coverRows.forEach((r, i) => {
-                        const ry = py + 0.6 + i * rowH;
-                        if (i) cover.addShape('line', { x: px + 0.3, y: ry, w: pw - 0.6, h: 0, line: { color: '2B4170', width: 0.5 } });
-                        cover.addText(r.label, { x: px + 0.3, y: ry, w: 2.2, h: rowH, fontSize: 10.5, color: 'C7D3EA', fontFace: FONT, valign: 'middle' });
-                        cover.addText(r.value, { x: px + 2.4, y: ry, w: 1.75, h: rowH, fontSize: 16, color: CLR.white, fontFace: FONT_HD, valign: 'middle', align: 'right' });
-                        const pill = r.cls === 'up' ? ['1E4D4A', '6EE7B7'] : r.cls === 'down' ? ['4A3329', 'FDBA74'] : ['2B3A57', 'C7D3EA'];
-                        cover.addShape('roundRect', { x: px + 4.3, y: ry + 0.15, w: 0.72, h: 0.26, rectRadius: 0.13, fill: { color: pill[0] }, line: { type: 'none' } });
-                        cover.addText(r.ch == null ? '—' : pctText(r.ch), { x: px + 4.3, y: ry + 0.15, w: 0.72, h: 0.26, fontSize: 8, bold: true, color: pill[1], fontFace: FONT, align: 'center', valign: 'middle', margin: 0 });
+                        const ry = py + 0.26 + 0.2 + 0.12 + i * rowH;
+                        if (i) cover.addShape('line', { x: px + pin, y: ry, w: pw - pin * 2, h: 0, line: { color: 'FFFFFF', width: 0.75, transparency: 90 } });
+                        cover.addText(r.label, { x: px + pin, y: ry, w: 2.4, h: rowH, fontSize: 10, color: 'C7D3EA', fontFace: FONT, valign: 'middle', margin: 0 });
+                        cover.addText(r.value, { x: px + 2.5, y: ry, w: pw - pin - 2.5 - 0.95, h: rowH, fontSize: 18, color: CLR.white, fontFace: FONT_HD, valign: 'middle', align: 'right', margin: 0 });
+                        const pc = r.cls === 'up' ? ['10B981', '6EE7B7'] : r.cls === 'down' ? ['FB923C', 'FDBA74'] : ['FFFFFF', 'C7D3EA'];
+                        const pillX = px + pw - pin - 0.8;
+                        cover.addShape('roundRect', { x: pillX, y: ry + 0.155, w: 0.8, h: 0.25, rectRadius: 0.125, fill: { color: pc[0], transparency: pc[0] === 'FFFFFF' ? 90 : 82 }, line: { type: 'none' } });
+                        cover.addText(r.ch == null ? '—' : pctText(r.ch), { x: pillX, y: ry + 0.155, w: 0.8, h: 0.25, fontSize: 9, fontFace: FONT_HD, color: pc[1], align: 'center', valign: 'middle', margin: 0 });
                     });
                     if (barPrev) {
-                        const by0 = py + 0.6 + coverRows.length * rowH + 0.25, bh = 1.15, bw = 1.6;
-                        [[barPrev, prevLabelShort, '3A4F78'], [barCur, thisLabelShort, CLR.primary]].forEach(([v, l, c], i) => {
-                            const h = Math.max(0.12, v / barMax * bh), bx = px + 0.7 + i * (bw + 0.65), byy = by0 + 0.25 + (bh - h);
-                            cover.addShape('rect', { x: bx, y: byy, w: bw, h, fill: { color: c } });
-                            cover.addText(cFmt(v), { x: bx - 0.2, y: byy - 0.27, w: bw + 0.4, h: 0.25, fontSize: 9, bold: true, color: CLR.white, fontFace: FONT, align: 'center' });
-                            cover.addText(l.toUpperCase(), { x: bx - 0.2, y: by0 + 0.27 + bh, w: bw + 0.4, h: 0.22, fontSize: 7.5, bold: true, color: '9FB0CC', fontFace: FONT, align: 'center', charSpacing: 1 });
+                        const by0 = py + 0.26 + 0.2 + 0.12 + coverRows.length * rowH + 0.4, bh = 1.1;
+                        const bw = (pw - pin * 2 - 0.17) / 2;
+                        [[barPrev, prevLabelShort, 'prev'], [barCur, thisLabelShort, 'cur']].forEach(([v, l, kind], i) => {
+                            const h = Math.max(0.13, v / barMax * bh), bx = px + pin + i * (bw + 0.17), byy = by0 + (bh - h);
+                            if (kind === 'prev') {
+                                cover.addShape('roundRect', { x: bx, y: byy, w: bw, h, rectRadius: 0.095, fill: { color: 'FFFFFF', transparency: 78 }, line: { type: 'none' } });
+                            } else {
+                                paintedBox(cover, bx, byy, bw, h, 0.095, 'coverBar', { squareBottom: true });
+                            }
+                            cover.addText(cFmt(v), { x: bx, y: byy - 0.24, w: bw, h: 0.2, fontSize: 9, fontFace: FONT_HD, color: CLR.white, align: 'center', margin: 0, valign: 'middle' });
+                            cover.addText(String(l).toUpperCase(), { x: bx, y: by0 + bh + 0.06, w: bw, h: 0.2, fontSize: 8, fontFace: FONT_HD, color: '9FB0CC', align: 'center', charSpacing: 0.6, margin: 0, valign: 'middle' });
                         });
                     }
-                    cover.addText('Prepared by the Digifyce performance team\nagent@digifyce.in   ·   platform.digifyce.in', { x: 0.8, y: 4.2, w: 6.2, h: 0.6, fontSize: 10.5, color: '9FB0CC', fontFace: FONT, valign: 'top' });
-                    cover.addText('Confidential @ Digifyce', { x: 4.92, y: 6.95, w: 3.5, h: 0.3, align: 'center', fontSize: 9, bold: true, color: CLR.white, fontFace: FONT });
+                    footer(cover, 1, domText('#slide-1 .slide-footer > div:first-child') || 'Digifyce Platform', true);
 
                     // Slide 2: Executive Summary — the combined Shopify + Meta + Google numbers
-                    const s2 = baseSlide(pg(), 'Executive Summary', 'The Month at a Glance');
+                    const s2 = baseSlide(pg(), 'Executive Summary', 'The Month at a Glance', 'slide-2');
                     const prevMLabel = prev.start ? new Date(prev.start).toLocaleDateString('en-US', { month: 'short' }) : 'last month';
-                    s2.addText(document.getElementById('hl-exec-summary').textContent, { x: 0.4, y: 1.15, w: 12.53, h: 0.85, fontSize: 11, color: CLR.mid, fontFace: FONT, valign: 'top', lineSpacingMultiple: 1.3 });
+                    const execText = document.getElementById('hl-exec-summary').textContent.trim();
+                    const execH = Math.max(0.6, 0.3 + estLines(execText, CW - 0.5, 11) * lineH(11, 1.25));
+                    paintedBox(s2, MX, AREA_TOP, CW, execH, 0.14, 'softBlue', { leftRule: '#1F4FD8' });
+                    s2.addText(execText, { x: MX + 0.26, y: AREA_TOP, w: CW - 0.45, h: execH, fontSize: 11, color: CLR.dark, fontFace: FONT, valign: 'middle', margin: 0, lineSpacingMultiple: 1.25 });
                     const tileOf = (label, key, fmt, accent, lowerIsBetter) => {
                         const c = S[key], p = PS[key];
-                        return { label, value: fmt(c), change: (c != null && p) ? Math.round((c - p) / p * 1000) / 10 : null, compareText: `vs. ${fmt(p)} in ${prevMLabel}`, accent, lowerIsBetter };
+                        return { label, value: fmt(c), change: (c != null && p) ? Math.round((c - p) / p * 1000) / 10 : null, compareText: `Last month ${fmt(p)}`, accent, lowerIsBetter };
                     };
-                    statTiles(s2, hasStore ? [
+                    const execTiles = hasStore ? [
                         tileOf('Total Sales', 'store_sales', cFmt, CLR.primary),
                         tileOf('Orders', 'orders', nFmt, CLR.dark),
                         tileOf('Customers', 'customers', nFmt, CLR.dark),
@@ -3045,94 +3235,131 @@
                         tileOf('Ad-Attributed Revenue', 'ad_revenue', cFmt, CLR.primary),
                         tileOf('Ad-Attributed ROAS', 'ad_roas', xFmt, CLR.dark),
                         tileOf('Ad Orders', 'ad_orders', nFmt, CLR.dark)
-                    ], 0.4, 2.15, 12.53, 4);
+                    ];
+                    const execRows = Math.ceil(execTiles.length / 4), execTileH = 1.42;
+                    const execBlock = execRows * execTileH + (execRows - 1) * 0.19;
+                    const execTop = AREA_TOP + execH + 0.25;
+                    statTiles(s2, execTiles, MX, execTop + Math.max(0, (AREA_BOT - execTop - execBlock) / 2), CW, 4, { tileH: execTileH });
 
                     // Channel breakdown — the same rows as the on-screen table
+                    const srcT = domTable('table-sources');
                     tableSlide(pg(), 'Shopify, Meta and Google Ads', 'Channel Breakdown',
-                        ['Source', 'Spend', 'Share of spend', 'Revenue', 'Orders', 'ROAS', 'Revenue vs last month'],
-                        [...document.querySelectorAll('#table-sources tbody tr')].map(tr => [...tr.cells].map(td => td.textContent.trim())),
+                        srcT.headers, srcT.rows,
                         {
-                            cellStyle: (ri, ci, v) => ci === 6 ? pctCellStyle(v) : null,
-                            calloutText: document.getElementById('sources-note').textContent
+                            id: 'slide-sources',
+                            cellStyle: (ri, ci, v) => ci === srcT.headers.length - 1 ? pctCellStyle(v) : null,
+                            tableOpts: { align: srcT.align, totals: srcT.totals, fontSize: 10.5, rowH: 0.44 },
+                            note: document.getElementById('sources-note').textContent.trim()
                         });
 
                     // Slide 3: MoM Table
                     // Colours come from the on-screen cells, which already know lower-is-better metrics.
-                    const momTrs = [...document.querySelectorAll('#table-comparison tbody tr')];
-                    const trendStyle = (td) => td.classList.contains('trend-up') ? { color: CLR.green, bold: true, fill: { color: CLR.greenBg } }
-                        : td.classList.contains('trend-down') ? { color: CLR.red, bold: true, fill: { color: CLR.redBg } }
-                        : td.classList.contains('trend-flat') ? { color: CLR.blue, bold: true, fill: { color: CLR.blueBg } } : null;
+                    const momT = domTable('table-comparison');
+                    const trendStyle = (td) => td.classList.contains('trend-up') ? { color: CLR.green, fontFace: FONT_HD }
+                        : td.classList.contains('trend-down') ? { color: CLR.red, fontFace: FONT_HD }
+                        : td.classList.contains('trend-flat') ? { color: CLR.blue, fontFace: FONT_HD } : null;
+                    const momHasWhy = momT.headers.length > 4;
                     tableSlide(pg(), `${prevMLabel} vs ${mLabel}`, 'Month-over-Month Comparison',
-                        ['Metric', 'Last Month', 'This Month', 'Change', 'Why It Changed'].slice(0, document.querySelectorAll('#table-comparison thead th').length),
-                        momTrs.map(tr => [...tr.cells].map(td => td.textContent.trim() || '—')),
-                        { cellStyle: (ri, ci) => ci === 3 ? trendStyle(momTrs[ri].cells[3]) : null });
+                        momT.headers, momT.rows,
+                        {
+                            id: 'slide-3',
+                            cellStyle: (ri, ci) => ci === 3 ? trendStyle(momT.trs[ri].cells[3]) : ci === 2 ? { fontFace: FONT_HD, color: CLR.dark } : ci === 4 ? { fontSize: 9.5, color: CLR.mid } : null,
+                            tableOpts: { align: momT.align, colW: momHasWhy ? [2.35, 1.25, 1.25, 1.0, CW - 5.85] : undefined }
+                        });
 
                     // Work delivered — same tiles and notes as the page
                     if (kept('slide-work')) {
-                        const sw = baseSlide(pg(), 'Behind the Numbers', 'Work Delivered This Month');
+                        const sw = baseSlide(pg(), 'Behind the Numbers', 'Work Delivered This Month', 'slide-work');
                         const hasNotes = workNotes.length > 0 || !!nextFocus;
-                        const tilesW = hasNotes ? 7.9 : 12.53;
-                        if (workTiles.length) statTiles(sw, workTiles.map(t => ({ label: t.l, value: nFmt(t.v), note: t.s, accent: CLR.primary })), 0.4, 1.25, tilesW, 2);
+                        const wn = document.getElementById('work-note').textContent.trim();
+                        const bottom = wn ? AREA_BOT - 0.4 : AREA_BOT;
+                        const colGap = 0.24;
+                        const tilesW = !workTiles.length ? 0 : hasNotes ? (CW - colGap) * 1.55 / 2.55 : CW;
+                        if (workTiles.length) {
+                            const cols = 3, gap = 0.17, tw = (tilesW - gap * (cols - 1)) / cols, th = 1.28;
+                            const rows = Math.ceil(workTiles.length / cols), blockH = rows * th + (rows - 1) * gap;
+                            const y0 = AREA_TOP + Math.max(0, (bottom - AREA_TOP - blockH) / 2);
+                            workTiles.forEach((t, i) => {
+                                const x = MX + (i % cols) * (tw + gap), y = y0 + Math.floor(i / cols) * (th + gap);
+                                card(sw, x, y, tw, th);
+                                cardBand(sw, x, y, tw, th, 'left', 0.048, '#1F4FD8');
+                                sw.addText(nFmt(t.v), { x: x + 0.24, y: y + 0.2, w: tw - 0.4, h: 0.42, fontSize: 29, fontFace: FONT_XB, color: CLR.dark, margin: 0, valign: 'middle' });
+                                sw.addText(t.l, { x: x + 0.24, y: y + 0.68, w: tw - 0.4, h: 0.2, fontSize: 10, fontFace: FONT_HD, color: CLR.dark, margin: 0, valign: 'middle' });
+                                if (t.s) sw.addText(t.s, { x: x + 0.24, y: y + 0.9, w: tw - 0.36, h: 0.32, fontSize: 8.5, fontFace: FONT, color: CLR.mid, margin: 0, valign: 'top' });
+                            });
+                        }
                         if (hasNotes) {
-                            const nx = workTiles.length ? 8.6 : 0.4, nw = 13.33 - 0.4 - nx;
-                            accentBox(sw, nx, 1.25, nw, 5.3, CLR.teal, 'left');
-                            const runs = [];
-                            if (workNotes.length) {
-                                runs.push({ text: 'ALSO DELIVERED', options: { bold: true, color: CLR.primary, fontSize: 9, breakLine: true } });
-                                workNotes.slice(0, 7).forEach(n => runs.push({ text: n, options: { bullet: true, color: CLR.dark, fontSize: 10, breakLine: true } }));
+                            const nx = workTiles.length ? MX + tilesW + colGap : MX, nw = MX + CW - nx;
+                            const pad = 0.24, iw = nw - pad * 2, itemW = iw - 0.22;
+                            const items = workNotes.slice(0, 7);
+                            const itemHs = items.map(n => estLines(n, itemW, 10) * lineH(10, 1.15) + 0.02);
+                            const focusH = nextFocus ? estLines(nextFocus, iw, 10) * lineH(10, 1.25) + 0.04 : 0;
+                            let nh = pad * 2 + (items.length ? 0.22 + 0.12 + itemHs.reduce((a, b) => a + b + 0.1, 0) : 0) + (nextFocus ? (items.length ? 0.08 : 0) + 0.22 + 0.1 + focusH : 0);
+                            nh = Math.min(nh, bottom - AREA_TOP);
+                            const ny = AREA_TOP + Math.max(0, (bottom - AREA_TOP - nh) / 2);
+                            card(sw, nx, ny, nw, nh);
+                            let cy = ny + pad;
+                            if (items.length) {
+                                sw.addText('ALSO DELIVERED', { x: nx + pad, y: cy, w: iw, h: 0.22, fontSize: 9, fontFace: FONT_HD, color: CLR.blue, charSpacing: 1.2, margin: 0, valign: 'middle' });
+                                cy += 0.34;
+                                items.forEach((n, i) => {
+                                    sw.addShape('roundRect', { x: nx + pad, y: cy + 0.05, w: 0.095, h: 0.095, rectRadius: 0.024, fill: { color: CLR.teal }, line: { type: 'none' } });
+                                    sw.addText(n, { x: nx + pad + 0.22, y: cy, w: itemW, h: itemHs[i], fontSize: 10, fontFace: FONT, color: CLR.body, margin: 0, valign: 'top', lineSpacingMultiple: 1.15 });
+                                    cy += itemHs[i] + 0.1;
+                                });
                             }
                             if (nextFocus) {
-                                runs.push({ text: ' ', options: { fontSize: 6, breakLine: true } });
-                                runs.push({ text: "NEXT MONTH'S FOCUS", options: { bold: true, color: CLR.primary, fontSize: 9, breakLine: true } });
-                                runs.push({ text: nextFocus, options: { color: CLR.dark, fontSize: 10 } });
+                                if (items.length) cy += 0.08;
+                                sw.addText("NEXT MONTH'S FOCUS", { x: nx + pad, y: cy, w: iw, h: 0.22, fontSize: 9, fontFace: FONT_HD, color: CLR.blue, charSpacing: 1.2, margin: 0, valign: 'middle' });
+                                cy += 0.32;
+                                sw.addText(nextFocus, { x: nx + pad, y: cy, w: iw, h: focusH, fontSize: 10, fontFace: FONT, color: CLR.body, margin: 0, valign: 'top', lineSpacingMultiple: 1.25 });
                             }
-                            sw.addText(runs, { x: nx + 0.25, y: 1.4, w: nw - 0.45, h: 5.0, fontFace: FONT, valign: 'top', paraSpaceAfter: 4 });
                         }
-                        const wn = document.getElementById('work-note').textContent;
-                        if (wn) sw.addText(wn, { x: 0.4, y: 6.6, w: 12.53, h: 0.3, fontSize: 8.5, color: CLR.mid, fontFace: FONT });
+                        if (wn) noteText(sw, wn, MX, AREA_BOT - 0.3, CW, { fontSize: 8.5 });
                     }
 
                     // Slide 4: Conversion Funnel — the same stages, bars and figures as the page
                     if (kept('slide-4')) {
-                        const s4 = baseSlide(pg(), 'Storefront Performance', 'Website Conversion Funnel');
+                        const s4 = baseSlide(pg(), 'Storefront Performance', 'Website Conversion Funnel', 'slide-4');
                         const kpis = [...document.querySelectorAll('#funnel-kpis .kpi')].map(k => ({
                             label: k.querySelector('.kpi-label').textContent,
                             value: k.querySelector('.kpi-value').textContent,
                             note: k.querySelector('.kpi-sub').textContent.trim(),
                             accent: CLR.dark
                         }));
-                        statTiles(s4, kpis, 0.4, 1.2, 3.6, 1);
-                        const diag = document.getElementById('funnel-diagnosis').textContent;
-                        if (diag) s4.addText(diag, { x: 0.4, y: 1.2 + kpis.length * 1.57, w: 3.6, h: 1.2, fontSize: 9.5, color: CLR.mid, fontFace: FONT, valign: 'top', lineSpacingMultiple: 1.25 });
+                        const leftW = 3.57;
+                        const kpiH = statTiles(s4, kpis, MX, AREA_TOP, leftW, 1, { tileH: 1.3, gap: 0.14 });
+                        const diag = document.getElementById('funnel-diagnosis').textContent.trim();
+                        if (diag) noteText(s4, diag, MX, AREA_TOP + kpiH + 0.16, leftW, { fontSize: 9.5, color: CLR.body });
 
                         // Same tapered bands as the page (fnInset), drawn as custom shapes.
-                        const fnX = 4.4, fnW = 6.3, sideX = 10.85, sideW = 13.33 - 0.4 - sideX;
+                        const sideW = 2.26, fnX = MX + leftW + 0.43, sideX = MX + CW - sideW, fnW = sideX - fnX;
                         const bandH = fnBandH / 84, gapH = 0.07;
-                        const totalH = funnelStages.length * (bandH + gapH) - gapH + 0.6;
-                        let fy = 1.2 + Math.max(0, (4.95 - totalH) / 2);
+                        const note = document.getElementById('funnel-note').textContent.trim();
+                        const totalH = funnelStages.length * (bandH + gapH) - gapH + (note ? 0.5 : 0);
+                        let fy = AREA_TOP + Math.max(0, (AREA_BOT - AREA_TOP - totalH) / 2);
                         funnelStages.forEach((st, i) => {
                             const { top, bottom } = fnInset(i);
                             s4.addShape('custGeom', {
-                                x: fnX, y: fy, w: fnW, h: bandH, fill: { color: barColors[st.key].slice(1).toUpperCase() }, line: { type: 'none' },
+                                x: fnX, y: fy, w: fnW, h: bandH, fill: { color: hex(barColors[st.key]) }, line: { type: 'none' },
                                 points: [{ x: fnW * top, y: 0 }, { x: fnW * (1 - top), y: 0 }, { x: fnW * (1 - bottom), y: bandH }, { x: fnW * bottom, y: bandH }, { close: true }]
                             });
                             s4.addText([
-                                { text: st.name.toUpperCase(), options: { fontSize: 8, bold: true, color: 'DBEAFE', charSpacing: 1, breakLine: true } },
-                                { text: st.count.toLocaleString('en-IN'), options: { fontSize: 18, bold: true, color: CLR.white } }
-                            ], { x: fnX + fnW * bottom, y: fy, w: fnW * (1 - 2 * bottom), h: bandH, align: 'center', valign: 'middle', fontFace: FONT, margin: 0 });
-                            const edgeX = fnX + fnW * (1 - (top + bottom) / 2) + 0.1;
-                            s4.addShape('line', { x: edgeX, y: fy + bandH / 2, w: sideX - 0.1 - edgeX, h: 0, line: { color: 'CBD5E1', width: 0.75, dashType: 'dash' } });
+                                { text: st.name.toUpperCase(), options: { fontSize: 8.5, fontFace: FONT_HD, color: 'D9E2F5', charSpacing: 1, breakLine: true } },
+                                { text: st.count.toLocaleString('en-IN'), options: { fontSize: 20, fontFace: FONT_HD, color: CLR.white } }
+                            ], { x: fnX + fnW * bottom, y: fy, w: fnW * (1 - 2 * bottom), h: bandH, align: 'center', valign: 'middle', margin: 0 });
+                            const edgeX = fnX + fnW * (1 - (top + bottom) / 2) + 0.06;
+                            s4.addShape('line', { x: edgeX, y: fy + bandH / 2, w: sideX - 0.06 - edgeX, h: 0, line: { color: CLR.border, width: 0.75, dashType: 'dash' } });
                             const step = i > 0 ? fSteps[i - 1] : null;
                             const worst = step && step === worstStep;
                             s4.addText([
-                                { text: step ? `${(step.rate * 100).toFixed(1)}%` : '100%', options: { fontSize: 16, bold: true, color: worst ? CLR.red : CLR.dark, breakLine: true } },
-                                { text: step ? (worst ? 'continued (biggest opportunity)' : 'continued from previous step') : 'all sessions', options: { fontSize: 8, color: worst ? CLR.red : CLR.mid, breakLine: !!step } },
-                                ...(step ? [{ text: `${fPct(st.count)} of all sessions`, options: { fontSize: 8, color: CLR.mid } }] : [])
-                            ], { x: sideX, y: fy, w: sideW, h: bandH, valign: 'middle', fontFace: FONT, margin: 0 });
+                                { text: step ? `${(step.rate * 100).toFixed(1)}%` : '100%', options: { fontSize: 17, fontFace: FONT_HD, color: worst ? CLR.red : CLR.dark, breakLine: true } },
+                                { text: step ? (worst ? 'continued (biggest opportunity)' : 'continued from previous step') : 'all sessions', options: { fontSize: 8.5, fontFace: FONT_MD, color: worst ? CLR.red : CLR.mid, breakLine: !!step } },
+                                ...(step ? [{ text: `${fPct(st.count)} of all sessions`, options: { fontSize: 8.5, fontFace: FONT_MD, color: CLR.mid } }] : [])
+                            ], { x: sideX + 0.1, y: fy, w: sideW - 0.1, h: bandH, valign: 'middle', margin: 0 });
                             fy += bandH + gapH;
                         });
-                        const note = document.getElementById('funnel-note').textContent;
-                        if (note) s4.addText(note, { x: fnX, y: fy + 0.1, w: 13.33 - 0.4 - fnX, h: 0.6, fontSize: 8.5, color: CLR.mid, fontFace: FONT, valign: 'top' });
+                        if (note) noteText(s4, note, fnX, fy + 0.1, MX + CW - fnX);
                     }
 
                     // Slide 5: Product×Region
@@ -3140,8 +3367,10 @@
                         ['Rank', 'Product', 'Primary Region', 'Revenue Share', ...(hasDrivers ? ['Performance Driver'] : [])],
                         products.map((p, i) => [`#${i + 1}`, p.name, p.primary_region || '—', (p.revenue_share || 0) + '%', ...(hasDrivers ? [productDrivers[p.name] || '—'] : [])]),
                         {
+                            id: 'slide-5',
                             emptyMsg: 'No Shopify product sales aggregated.',
-                            cellStyle: (ri, ci) => ci === 3 ? { color: CLR.green, bold: true } : null,
+                            cellStyle: (ri, ci) => ci === 0 ? { color: CLR.mid, fontFace: FONT_HD } : ci === 1 ? { fontFace: FONT_HD, color: CLR.dark } : ci === 3 ? { color: CLR.green, fontFace: FONT_HD } : null,
+                            tableOpts: { firstColStrong: false, align: ['left', 'left', 'left', 'right', 'left'] },
                             calloutText: products.length ? `${products[0].primary_region || 'Unknown region'} is the leading shipping destination for your top product (${products[0].name}), representing ${products[0].revenue_share || 0}% of top-product revenue.` : null
                         });
 
@@ -3151,33 +3380,48 @@
                     if (kept('slide-6')) tableSlide(pg(), 'Revenue Origins & Channels', 'Attribution Map',
                         ['Channel', 'Type', 'Orders', (data.shopify_attribution || {}).source === 'shopify_analytics' ? 'Sales' : 'Net Sales', 'Share of Sales'],
                         utmRows.map(r => [r.channel, attType(r), nFmt(r.orders), curr(r.revenue), (attTotalRevenue > 0 ? (r.revenue / attTotalRevenue * 100).toFixed(1) : '0.0') + '%']),
-                        { calloutText: document.getElementById('attribution-split-callout').textContent });
+                        {
+                            id: 'slide-6',
+                            cellStyle: (ri, ci) => ci === 4 ? { color: CLR.blue, fontFace: FONT_HD } : null,
+                            tableOpts: { fontSize: utmRows.length > 10 ? 9.5 : 10, rowH: utmRows.length > 10 ? 0.3 : 0.38 },
+                            calloutText: document.getElementById('attribution-split-callout').textContent.trim()
+                        });
+
+                    // Campaign deep-dives: the audit panel on the left (290px on the page), the
+                    // campaign table on the right.
+                    const auditW = 3.45, tblX = MX + auditW + 0.29, tblW = MX + CW - tblX;
+                    const campaignTable = (s, rows) => {
+                        const opts = { colW: [tblW * 0.44, tblW * 0.16, tblW * 0.12, tblW * 0.16, tblW * 0.12], align: ['left', 'right', 'right', 'right', 'right'], fontSize: 9.5, rowH: 0.34 };
+                        const isTotal = rows.map(r => /^total/i.test(String(r[0])));
+                        opts.totals = isTotal;
+                        renderTable(s, tblX, AREA_TOP, tblW, ['Campaign', 'Spend', 'Orders', 'Sales', 'ROAS'], rows, (ri, ci, v) => ci === 4 ? roasCellStyle(v) : (ci === 0 && !isTotal[ri]) ? { fontFace: FONT_MD, fontSize: 9 } : null, opts);
+                    };
 
                     // Slide 7: Meta Campaigns Deep-Dive
                     if (kept('slide-7')) {
-                    const s7 = baseSlide(pg(), 'Meta Ads Manager Structure & Placement Performance', 'Paid Ads: Meta Campaigns Deep-Dive');
-                    auditCard(s7, 0.4, 1.2, 5.6, 5.5, 'AD STRUCTURE AUDIT', metaImgs[0], [
+                    const s7 = baseSlide(pg(), 'Meta Ads Manager Structure & Placement Performance', 'Paid Ads: Meta Campaigns Deep-Dive', 'slide-7');
+                    auditCard(s7, MX, AREA_TOP, auditW, AREA_BOT - AREA_TOP, 'AD STRUCTURE AUDIT', metaImgs[0], [
                         ['Creatives Tested', metaAudit.angles_tested ? metaAudit.angles_tested + ' unique creatives' : '—'],
                         ['Winning Placement', metaAudit.winning_placement ? `${metaAudit.winning_placement} (${(metaAudit.winning_placement_roas || 0).toFixed(2)}x ROAS)` : '—'],
                         ['Winning Creative', metaAudit.winning_angle || '—']
                     ]);
-                    if (mcTop.length) renderTable(s7, 6.3, 1.2, 6.63, ['Campaign', 'Spend', 'Orders', 'Sales', 'ROAS'], mcTop.map(c => [c.name, curr(c.spent), c.orders, curr(c.sales), c.roas]), (ri, ci, v) => ci === 4 ? roasCellStyle(v) : null);
+                    if (mcTop.length) campaignTable(s7, mcTop.map(c => [c.name, curr(c.spent), c.orders, curr(c.sales), c.roas]));
                     }
 
                     // Slide 8: Meta Creatives — the same 1-3 creatives as the HTML deck, with images
                     if (kept('slide-8')) creativeCardsSlide(pg(), 'Creative Performance Audit', 'Best Performing Creatives (Meta Ads)',
-                        crList.slice(0, 3).map((cr, i) => ({ rankLabel: `#${i + 1} ${rankTags[i]}`, name: cr.name, body: stripHtmlPptx(cr.body || '').slice(0, 130), cta: ctaText(cr.cta), ctr: cr.ctr, cpa: cr.cpa, image: metaImgs[i] })));
+                        crList.slice(0, 3).map((cr, i) => ({ rankLabel: `#${i + 1} ${rankTags[i]}`, name: cr.name, body: stripHtmlPptx(cr.body || '').slice(0, 130), cta: ctaText(cr.cta), ctr: cr.ctr, cpa: cr.cpa, image: metaImgs[i] })), 'slide-8');
 
                     // Slide 9: Google Campaigns Deep-Dive
                     if (kept('slide-9')) {
-                    const s9 = baseSlide(pg(), 'Google Ads Manager Structure & Placement Performance', 'Paid Ads: Google Campaigns Deep-Dive');
+                    const s9 = baseSlide(pg(), 'Google Ads Manager Structure & Placement Performance', 'Paid Ads: Google Campaigns Deep-Dive', 'slide-9');
                     const gTop0 = gTopAds[0];
-                    auditCard(s9, 0.4, 1.2, 5.6, 5.5, 'AD STRUCTURE AUDIT', googleImgs[0], [
+                    auditCard(s9, MX, AREA_TOP, auditW, AREA_BOT - AREA_TOP, 'AD STRUCTURE AUDIT', googleImgs[0], [
                         ['Networks Tested', String(googleAudit.networks_tested || '—')],
                         ['Winning Network', googleAudit.winning_network ? `${googleAudit.winning_network} (${(googleAudit.winning_network_roas || 0).toFixed(2)}x ROAS)` : '—'],
                         ...(gTop0 ? [['Top Ad', `${noEmoji(gTop0.headline) || gTop0.campaign} (${(gTop0.roas || 0).toFixed(2)}x ROAS)`]] : [])
                     ]);
-                    renderTable(s9, 6.3, 1.2, 6.63, ['Campaign', 'Spend', 'Orders', 'Sales', 'ROAS'], gcTop.map(c => [c.name, curr(c.spent), c.orders, curr(c.sales), c.roas]), (ri, ci, v) => ci === 4 ? roasCellStyle(v) : null);
+                    campaignTable(s9, gcTop.map(c => [c.name, curr(c.spent), c.orders, curr(c.sales), c.roas]));
                     }
 
                     // Slide 10: Google Ad Creatives — the same 1-3 ads as the HTML deck
@@ -3189,7 +3433,7 @@
                                 body: noEmoji(a.description).slice(0, 130),
                                 image: googleImgs[i],
                                 stats: [['ROAS', (a.roas || 0).toFixed(2) + 'x'], ['CTR', a.ctr + '%'], ['Spend', curr(a.spend)]]
-                            })));
+                            })), 'slide-10');
                         else searchAdCardsSlide(pg(), 'Search Ad Copy', 'Best Performing Creatives (Google Ads)',
                             gsAds.slice(0, 3).map((a, i) => ({
                                 rankLabel: `#${i + 1} ${rankTags[i]}`,
@@ -3197,114 +3441,169 @@
                                 description: a.description,
                                 clicks: (a.clicks || 0).toLocaleString(),
                                 roas: (a.roas || 0).toFixed(2) + 'x'
-                            })));
+                            })), 'slide-10');
                     }
 
                     // Slide 11: Organic & Non-Paid Traffic
                     if (kept('slide-11')) metricCardsSlide(pg(), 'Earned Channels Session Performance', 'Organic & Non-Paid Traffic',
-                        organicChannels.map(([lbl], i) => {
+                        organicChannels.map(([lbl, color]) => {
                             const m = ga4Chs[lbl] || { sessions: 0, convRate: '0.00', revenue: 0 };
-                            return { label: lbl.toUpperCase(), accent: [CLR.primary, CLR.dark, CLR.teal][i] || CLR.primary, rows: [['Sessions', (m.sessions || 0).toLocaleString()], ['Conv. Rate', m.convRate + '%'], ['Gross Revenue', curr(m.revenue)]] };
+                            return { label: lbl, accent: color, rows: [['Sessions', (m.sessions || 0).toLocaleString()], ['Conv. Rate', m.convRate + '%'], ['Revenue', curr(m.revenue), true]] };
                         }),
-                        `${nFmt(organicSessions)} store sessions came from organic and other non-paid channels this month.`);
+                        `${nFmt(organicSessions)} store sessions came from organic and other non-paid channels this month.`, 'slide-11');
 
                     // Slide 12: GSC Pages
                     if (kept('slide-12')) tableSlide(pg(), 'Organic Click Distribution', 'Search Performance: Top Landing Pages',
                         ['Rank', 'Landing Page URL', 'Clicks', 'Impressions', 'CTR', 'Avg Position'],
                         gscPagesList.map((p, i) => [`#${i + 1}`, p.page, p.clicks.toLocaleString(), p.impressions.toLocaleString(), p.ctr, p.position]),
-                        { emptyMsg: 'No Search Console page data found.' });
+                        { id: 'slide-12', emptyMsg: 'No Search Console page data found.', cellStyle: (ri, ci) => ci === 0 ? { color: CLR.mid } : ci === 1 ? { color: CLR.blue, fontFace: FONT } : null, tableOpts: { colW: [0.75, CW - 0.75 - 4 * 1.25, 1.25, 1.25, 1.25, 1.25] } });
 
                     // Slide 13: GSC Queries
                     if (kept('slide-13')) tableSlide(pg(), 'Search Keyword Impression Insights', 'Search Performance: Top Search Queries',
                         ['Rank', 'Search Keyword Query', 'Clicks', 'Impressions', 'CTR', 'Avg Position'],
                         gscQueriesList.map((q, i) => [`#${i + 1}`, q.query, q.clicks.toLocaleString(), q.impressions.toLocaleString(), q.ctr, q.position]),
-                        { emptyMsg: 'No Search Console query data found.' });
+                        { id: 'slide-13', emptyMsg: 'No Search Console query data found.', cellStyle: (ri, ci) => ci === 0 ? { color: CLR.mid } : ci === 1 ? { fontFace: FONT_HD, color: CLR.dark } : null, tableOpts: { colW: [0.75, CW - 0.75 - 4 * 1.25, 1.25, 1.25, 1.25, 1.25] } });
 
-                    // Slide 14: Retention & Cohort Matrix
+                    // Slide 14: Retention — the page's three figures, the cohort grid, and its summary.
                     if (kept('slide-14')) {
-                    const s14 = baseSlide(pg(), 'Cohort Purchase Curve & Lifetime Value Diagnostics', 'Customer Retention & Loyalty Performance');
-                    diagnosticsCard(s14, 0.4, 1.2, 5.6, 2.0, 'CUSTOMER LOYALTY DIAGNOSTICS', [
-                        { text: 'Returning Revenue: ', options: { bold: true, color: CLR.dark, fontSize: 10 } },
-                        { text: `Returning customers placed ${repRate} of the month's orders, worth an estimated ${curr(repeatRev)} at an average order value of ${curr(shopifyAov)}.\n\n`, options: { color: CLR.mid, fontSize: 10, breakLine: true } },
-                        { text: 'Cohort Trend: ', options: { bold: true, color: CLR.dark, fontSize: 10 } },
-                        { text: cohortMatrix.length ? (fromShopifyCohorts ? 'Each row is one month\'s new customers; each cell is the share of them who ordered again that many months later (month 0 is a second order in the same month). Darker cells mean more customers came back.' : 'The table shows the share of each month\'s new customers who came back to buy again in the months after.') : 'Repeat-purchase curves by acquisition month appear here as order history builds up.', options: { color: CLR.mid, fontSize: 10, breakLine: true } }
-                    ]);
+                    const s14 = baseSlide(pg(), 'Cohort Purchase Curve & Lifetime Value Diagnostics', 'Customer Retention & Loyalty Performance', 'slide-14');
+                    const retCards = [...document.querySelectorAll('#slide-14 .metric-card')].map(mc => ({
+                        label: mc.querySelector('.metric-label').textContent.trim(),
+                        value: mc.querySelector('.metric-value').textContent.trim(),
+                        green: /green/.test(mc.querySelector('.metric-value').getAttribute('style') || '')
+                    }));
+                    const rcGap = 0.24, rcW = (CW - rcGap * 2) / 3, rcH = 1.05;
+                    retCards.forEach((rc, i) => {
+                        const x = MX + i * (rcW + rcGap);
+                        card(s14, x, AREA_TOP, rcW, rcH);
+                        s14.addText(rc.label.toUpperCase(), { x: x + 0.24, y: AREA_TOP + 0.2, w: rcW - 0.48, h: 0.22, fontSize: 9, fontFace: FONT_HD, color: CLR.mid, charSpacing: 0.6, margin: 0, valign: 'middle' });
+                        s14.addText(rc.value, { x: x + 0.24, y: AREA_TOP + 0.46, w: rcW - 0.48, h: 0.42, fontSize: 25, fontFace: FONT_HD, color: rc.green ? CLR.green : CLR.dark, margin: 0, valign: 'middle' });
+                    });
+                    let ry14 = AREA_TOP + rcH + 0.22;
+                    const retEl = document.getElementById('ret-inferences');
+                    const retText = retEl ? retEl.textContent.trim() : '';
+                    const retH = retText ? Math.max(0.55, 0.3 + estLines(retText, CW - 0.5, 10) * lineH(10, 1.3)) : 0;
                     if (cohortMatrix.length) {
-                        renderTable(s14, 6.3, 1.2, 6.63, ['Cohort', fromShopifyCohorts ? 'New cust.' : 'Size', 'Mo 0', 'Mo 1', 'Mo 2', 'Mo 3', 'Mo 4', 'Mo 5'],
-                            cohortMatrix.map(row => [row.cohort_month, row.cohort_size.toLocaleString(), ...[0, 1, 2, 3, 4, 5].map(i => { const v = row.months ? row.months[i] : null; return (v === null || v === undefined) ? '—' : v + '%'; })]),
+                        const cohHeads = [...document.querySelectorAll('#table-cohort thead th')].map(th => th.textContent.trim());
+                        const heads = cohHeads.length === 8 ? cohHeads : ['Cohort', fromShopifyCohorts ? 'New cust.' : 'Size', 'Mo 0', 'Mo 1', 'Mo 2', 'Mo 3', 'Mo 4', 'Mo 5'];
+                        const cohRows = cohortMatrix.map(row => [row.cohort_month, row.cohort_size.toLocaleString(), ...[0, 1, 2, 3, 4, 5].map(i => { const v = row.months ? row.months[i] : null; return (v === null || v === undefined) ? '—' : v + '%'; })]);
+                        const avail = AREA_BOT - ry14 - (retH ? retH + 0.18 : 0);
+                        const fs = cohRows.length > 8 ? 9 : 10;
+                        const rh = Math.max(0.26, Math.min(0.36, (avail - 0.36) / Math.max(1, cohRows.length)));
+                        const cw0 = 1.9, cw1 = 1.4, cwM = (CW - cw0 - cw1) / 6;
+                        ry14 += renderTable(s14, MX, ry14, CW, heads, cohRows,
                             (ri, ci) => {
                                 if (ci < 2) return null;
                                 const v = cohortMatrix[ri].months ? cohortMatrix[ri].months[ci - 2] : null;
-                                if (v == null || (!fromShopifyCohorts && ci === 2)) return null;
+                                if (v == null || (!fromShopifyCohorts && ci === 2)) return { align: 'center', color: CLR.mid };
                                 const sh = cohortShade(v);
-                                return { fill: { color: sh.hex }, color: sh.dark ? CLR.white : CLR.dark, bold: true, align: 'center' };
-                            });
+                                return { fill: { color: sh.hex }, color: sh.dark ? CLR.white : CLR.dark, fontFace: FONT_HD, align: 'center' };
+                            }, { colW: [cw0, cw1, cwM, cwM, cwM, cwM, cwM, cwM], align: ['left', 'right', 'center', 'center', 'center', 'center', 'center', 'center'], fontSize: fs, rowH: rh }) + 0.18;
+                    } else {
+                        ry14 = AREA_TOP + rcH + 0.35;
+                    }
+                    if (retText) {
+                        card(s14, MX, ry14, CW, retH);
+                        s14.addText(htmlRuns(retEl.innerHTML, { fontSize: 10, fontFace: FONT, color: CLR.body }), { x: MX + 0.24, y: ry14, w: CW - 0.48, h: retH, valign: 'middle', margin: 0, lineSpacingMultiple: 1.3 });
                     }
                     }
 
                     // Slide 15: Retention & Broadcast
-                    if (kept('slide-15')) metricCardsSlide(pg(), 'Own-Media Performance Summary', 'Retention & Broadcast Performance', ownedPptx);
+                    if (kept('slide-15')) metricCardsSlide(pg(), 'Own-Media Performance Summary', 'Retention & Broadcast Performance', ownedPptx, null, 'slide-15');
                     if (kept('slide-15b')) metricCardsSlide(pg(), 'Beyond the Website', 'Marketplaces & Other Channels',
-                        others.map(c => ({ label: c.title.toUpperCase(), accent: c.color.slice(1).toUpperCase(), rows: c.rows.map(([k, v]) => [k, v]) })));
+                        others.map(c => ({ label: c.title, accent: c.color, rows: c.rows.map(([k, v, green]) => [k, v, !!green]) })), null, 'slide-15b');
 
-                    // Slide 16: Executed Strategic Initiatives
-                    if (kept('slide-16')) narrativeCardsSlide(pg(), 'Strategy', 'Initiatives This Month',
-                        initiatives.map((it, i) => ({ title: `${i + 1}. ${(it.name || 'Initiative').toUpperCase()}`, body: `Goal: ${it.goal || '—'}\n\nExecution: ${it.execution || '—'}\n\nResult: ${it.result || '—'}` })));
+                    // Slide 16: Executed Strategic Initiatives — three across, Goal / Execution / Result
+                    // in the page's blue, purple and green.
+                    if (kept('slide-16')) {
+                        const s16 = baseSlide(pg(), 'Strategy', 'Initiatives This Month', 'slide-16');
+                        const cols = 3, gapX = 0.24, gapY = 0.33, cw = (CW - gapX * (cols - 1)) / cols, pad = 0.28, iw = cw - pad * 2;
+                        const parts = (it) => [['GOAL', it.goal, CLR.blue], ['EXECUTION', it.execution, CLR.purple], ['RESULT', it.result, CLR.green]];
+                        const partH = (label, txt) => estLines(`${label}: ${txt || '—'}`, iw, 10) * lineH(10, 1.3) + 0.02;
+                        const hOf = (it) => pad * 2 + estLines(it.name || 'Initiative', iw, 12.5) * lineH(12.5, 1.1) + 0.14 + parts(it).reduce((t, [l, v]) => t + partH(l, v) + 0.14, -0.14);
+                        const rowHs = [];
+                        for (let i = 0; i < initiatives.length; i += cols) rowHs.push(Math.max(...initiatives.slice(i, i + cols).map(hOf)));
+                        const total = rowHs.reduce((a, b) => a + b, 0) + gapY * (rowHs.length - 1);
+                        let y = AREA_TOP + Math.max(0, (AREA_BOT - AREA_TOP - total) / 2);
+                        rowHs.forEach((rh, r) => {
+                            initiatives.slice(r * cols, r * cols + cols).forEach((it, j) => {
+                                const x = MX + j * (cw + gapX);
+                                card(s16, x, y, cw, rh);
+                                let cy = y + pad;
+                                const nameH = estLines(it.name || 'Initiative', iw, 12.5) * lineH(12.5, 1.1);
+                                s16.addText(it.name || 'Initiative', { x: x + pad, y: cy, w: iw, h: nameH, fontSize: 12.5, fontFace: FONT_HD, color: CLR.dark, margin: 0, valign: 'top' });
+                                cy += nameH + 0.14;
+                                parts(it).forEach(([label, txt, color]) => {
+                                    const h = partH(label, txt);
+                                    s16.addText([
+                                        { text: label + ': ', options: { fontFace: FONT_HD, fontSize: 9.5, color } },
+                                        { text: txt || '—', options: { fontFace: FONT, fontSize: 10, color: CLR.body } }
+                                    ], { x: x + pad, y: cy, w: iw, h, margin: 0, valign: 'top', lineSpacingMultiple: 1.3 });
+                                    cy += h + 0.14;
+                                });
+                            });
+                            y += rh + gapY;
+                        });
+                    }
 
-                    // Slide 17: Strategy Deep-Dive
-                    if (kept('slide-17')) narrativeCardsSlide(pg(), 'Strategic Initiative Breakdown', `Strategy Deep-Dive: ${sdd.initiative_name}`,
-                        [
+                    // Slide 17: Strategy Deep-Dive — the initiative's name in a bar, then the four steps.
+                    if (kept('slide-17')) {
+                        const s17 = baseSlide(pg(), 'Strategic Initiative Breakdown', 'Strategy Deep-Dive', 'slide-17');
+                        card(s17, MX, AREA_TOP, CW, 0.5, { r: 0.14 });
+                        s17.addText(sdd.initiative_name, { x: MX + 0.24, y: AREA_TOP, w: CW - 0.48, h: 0.5, fontSize: 11, fontFace: FONT_HD, color: CLR.dark, margin: 0, valign: 'middle' });
+                        numberedCards(s17, [
                             { title: 'Strategic Approach', body: sdd.hypothesis || '—' },
                             { title: 'Creative Campaign Deployment', body: sdd.creative_deployment || '—' },
                             { title: 'Broadcast Execution', body: sdd.broadcast_execution || '—' },
                             { title: 'Outcome Measurement', body: sdd.outcome || '—' }
-                        ], { numbered: true, badgeColor: CLR.primary });
+                        ], AREA_TOP + 0.72, AREA_BOT, 'blue');
+                    }
 
                     // Slide 18: Performance Inferences
-                    if (kept('slide-18')) narrativeCardsSlide(pg(), 'What the Numbers Show', 'Key Insights',
-                        inferences.map((inf) => ({ title: inf.title || '', body: inf.detail || '' })), { numbered: true, badgeColor: CLR.primary });
+                    if (kept('slide-18')) numberedCardsSlide(pg(), 'What the Numbers Show', 'Key Insights', 'slide-18',
+                        inferences.map((inf) => ({ title: inf.title || '', body: inf.detail || '' })), 'blue');
 
                     // Slide 19: Strategic Action Plan
-                    if (kept('slide-19')) narrativeCardsSlide(pg(), 'Proposed Actions', 'Recommendations for Next Month',
-                        recommendations.map((rec) => ({ title: rec.title || '', body: rec.detail || '' })), { numbered: true, badgeColor: CLR.green });
+                    if (kept('slide-19')) numberedCardsSlide(pg(), 'Proposed Actions', 'Recommendations for Next Month', 'slide-19',
+                        recommendations.map((rec) => ({ title: rec.title || '', body: rec.detail || '' })), 'greenBadge');
 
-                    // Slide 20: Growth Projections
+                    // Slide 20: Growth Projections — the trend bars on the left, the four targets on the right.
                     if (kept('slide-20')) {
-                    const s20 = baseSlide(pg(), 'Next Month Projections', 'Growth Projections & Budget Allocations');
-                    accentBox(s20, 0.4, 1.2, 5.6, 5.5, CLR.border, 'plain');
-                    s20.addText('REVENUE TRAJECTORY TREND', { x: 0.65, y: 1.4, w: 5.1, h: 0.3, fontSize: 10.5, bold: true, color: CLR.dark, fontFace: FONT });
+                    const s20 = baseSlide(pg(), 'Next Month Projections', 'Growth Projections & Budget Allocations', 'slide-20');
+                    const half = (CW - 0.29) / 2;
+                    const chartH = 2.6, blockH = 0.22 + 0.25 + 0.3 + chartH + 0.3;
+                    const cy0 = AREA_TOP + (AREA_BOT - AREA_TOP - blockH) / 2;
+                    s20.addText('REVENUE TRAJECTORY TREND', { x: MX, y: cy0, w: half, h: 0.22, fontSize: 9.5, fontFace: FONT_HD, color: CLR.mid, charSpacing: 0.6, margin: 0, valign: 'middle' });
                     (function trendChart() {
                         const maxTrend = Math.max(...trendBars.map(b => b.value), 1);
-                        const chartX = 0.9, chartW = 4.7, chartY = 2.1, chartH = 3.9, barGap = chartW / trendBars.length, barW = barGap * 0.5;
+                        const n = trendBars.length, gap = 0.24, barW = (half - gap * (n - 1)) / n;
+                        const baseY = cy0 + 0.22 + 0.25 + 0.3 + chartH;
                         trendBars.forEach((b, i) => {
-                            const bh = Math.max(0.2, (b.value / maxTrend) * chartH);
-                            const bx = chartX + i * barGap + (barGap - barW) / 2, by = chartY + (chartH - bh);
-                            s20.addShape('rect', { x: bx, y: by, w: barW, h: bh, fill: { color: b.color } });
-                            s20.addText(curr(b.value), { x: bx - 0.35, y: by - 0.32, w: barW + 0.7, h: 0.28, align: 'center', fontSize: 9.5, bold: true, color: CLR.dark, fontFace: FONT });
-                            s20.addText(b.label, { x: bx - 0.35, y: chartY + chartH + 0.08, w: barW + 0.7, h: 0.28, align: 'center', fontSize: 8.5, color: CLR.mid, fontFace: FONT });
+                            const bh = Math.max(0.08, (b.value / maxTrend) * chartH);
+                            const bx = MX + i * (barW + gap), by = baseY - bh;
+                            s20.addShape('roundRect', { x: bx, y: by, w: barW, h: bh, rectRadius: Math.min(0.095, bh / 2), fill: { color: hex(b.color) }, line: { type: 'none' } });
+                            if (bh > 0.2) s20.addShape('rect', { x: bx, y: by + bh / 2, w: barW, h: bh / 2, fill: { color: hex(b.color) }, line: { type: 'none' } });
+                            s20.addText(curr(b.value), { x: bx, y: by - 0.3, w: barW, h: 0.24, align: 'center', fontSize: 9.5, fontFace: FONT_HD, color: CLR.dark, margin: 0, valign: 'middle' });
+                            s20.addText(b.label, { x: bx, y: baseY + 0.08, w: barW, h: 0.22, align: 'center', fontSize: 8.5, fontFace: FONT_HD, color: CLR.mid, margin: 0, valign: 'middle' });
                         });
                     })();
-                    statTiles(s20, [
-                        { label: hasStore ? 'Target Sales' : 'Target Ad Revenue', value: curr(fcRevenue), note: `${pctText(Math.round(growthRate * 1000) / 10)} on this month${trailingGrowth < 0.05 ? ' (recovery target)' : ''}`, accent: CLR.primary },
+                    const fTiles = [
+                        { label: hasStore ? 'Target Sales' : 'Target Ad Revenue', value: curr(fcRevenue), note: `${pctText(Math.round(growthRate * 1000) / 10)} on this month${trailingGrowth < 0.05 ? ' (recovery target)' : ''}`, accent: CLR.dark },
                         { label: 'Ad Budget', value: curr(fcSpend), note: `${pctText(chPct(fcSpend, S.ad_spend))} on this month`, accent: CLR.dark },
                         { label: 'Target Orders', value: fcOrders.toLocaleString('en-IN'), note: `At ${curr(baseAov)} average order value`, accent: CLR.dark },
                         { label: hasStore ? 'Target Blended ROAS' : 'Target ROAS', value: targetRoas.toFixed(2) + 'x', note: '5% above this month', accent: CLR.dark }
-                    ], 6.3, 1.2, 6.63, 2);
+                    ];
+                    const fH = 2 * 1.32 + 0.19;
+                    statTiles(s20, fTiles, MX + half + 0.29, AREA_TOP + (AREA_BOT - AREA_TOP - fH) / 2, half, 2, { tileH: 1.32 });
                     }
 
-                    // Slide 21: Closing — same layout as the page
-                    const closing = pptx.addSlide();
-                    closing.background = { color: CLR.dark };
-                    closing.addShape('rect', { x: 0, y: 0, w: 8.9, h: 0.09, fill: { color: CLR.primary } });
-                    closing.addShape('rect', { x: 8.9, y: 0, w: 4.43, h: 0.09, fill: { color: CLR.teal } });
-                    closing.addShape('ellipse', { x: 9.6, y: -3.2, w: 6.5, h: 6.5, fill: { color: '12295A' } });
-                    closing.addText([{ text: 'DIGIFYCE', options: { color: CLR.white } }, { text: '.', options: { color: '7FA2FF' } }], { x: 0.8, y: 1.95, w: 11.73, h: 0.4, align: 'center', fontSize: 13, bold: true, fontFace: FONT_HD, charSpacing: 3 });
-                    closing.addText('Thank you', { x: 0.8, y: 2.55, w: 11.73, h: 1.3, align: 'center', fontSize: 60, color: CLR.white, fontFace: FONT_HD });
-                    closing.addText('From the Digifyce performance team', { x: 0.8, y: 3.85, w: 11.73, h: 0.5, align: 'center', fontSize: 18, color: 'C7D3EA', fontFace: FONT });
-                    closing.addText('agent@digifyce.in   ·   platform.digifyce.in', { x: 0.8, y: 4.45, w: 11.73, h: 0.35, align: 'center', fontSize: 10.5, color: '9FB0CC', fontFace: FONT });
-                    closing.addShape('line', { x: 0.8, y: 6.85, w: 11.73, h: 0, line: { color: '2B4170', width: 0.75 } });
-                    closing.addText('Digifyce Agency Partner', { x: 0.8, y: 6.95, w: 4, h: 0.3, fontSize: 9, color: '9FB0CC', fontFace: FONT });
-                    closing.addText('Confidential @ Digifyce', { x: 4.92, y: 6.95, w: 3.5, h: 0.3, align: 'center', fontSize: 9, bold: true, color: CLR.white, fontFace: FONT });
+                    // Closing — same layout as the page
+                    const closing = darkSlide();
+                    wordmark(closing, 0.8, 2.0, SW - 1.6, 'center');
+                    closing.addText('Thank you', { x: 0.8, y: 2.62, w: SW - 1.6, h: 1.15, align: 'center', fontSize: 64, fontFace: FONT_XB, color: CLR.white, margin: 0, valign: 'middle' });
+                    closing.addText('From the Digifyce performance team', { x: 0.8, y: 3.86, w: SW - 1.6, h: 0.4, align: 'center', fontSize: 18, fontFace: FONT, color: 'C7D3EA', margin: 0, valign: 'middle' });
+                    closing.addText('agent@digifyce.in   ·   platform.digifyce.in', { x: 0.8, y: 4.48, w: SW - 1.6, h: 0.26, align: 'center', fontSize: 10, fontFace: FONT, color: '9FB0CC', margin: 0, valign: 'middle' });
+                    footer(closing, pg(), domText('#slide-21 .slide-footer > div:first-child') || 'Digifyce Agency Partner', true);
 
                     const safeBrand = (report.brand_name || 'Brand').replace(/[^a-z0-9]+/gi, '_');
                     await pptx.writeFile({ fileName: `${safeBrand}_Monthly_Report_${report.period_start || ''}.pptx` });
