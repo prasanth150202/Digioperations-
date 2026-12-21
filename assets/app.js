@@ -5237,8 +5237,26 @@ function weeklyManualChannelList(prefix = 'wk') {
   return list;
 }
 
+// Where a brand's website sales come from: 'shopify' (the default, pulled from the API) or
+// 'custom' (a custom-built website whose sales the team types in). Either way the numbers are
+// stored under the 'shopify' channel key, so reports, decks and syncing all read them the same.
+function brandWebsiteSource(brand) {
+  let int = brand ? brand.integrations_json : null;
+  if (typeof int === 'string') { try { int = JSON.parse(int); } catch (e) { int = null; } }
+  return int && int.website_source === 'custom' ? 'custom' : 'shopify';
+}
+
+// The website row only takes store figures; spend and clicks belong to the ad channels.
+const WEEKLY_STORE_FIELDS = [
+  ['revenue', 'Website sales (₹)'],
+  ['conversions', 'Orders'],
+  ['customers', 'Customers'],
+  ['impressions', 'Sessions'],
+];
+
 function weeklyManualRowHtml(side, chName, vals) {
   vals = vals || {};
+  const isStore = chName === 'shopify';
   const val = (k) => {
     let v = vals[k];
     if (v == null && k === 'revenue') v = vals.sales;
@@ -5246,12 +5264,27 @@ function weeklyManualRowHtml(side, chName, vals) {
     if (v == null && k === 'conversions') v = vals.orders;
     return (v == null || v === '') ? '' : v;
   };
-  const fields = WEEKLY_MANUAL_FIELDS.map(([key, label]) => `
+  const fields = (isStore ? WEEKLY_STORE_FIELDS : WEEKLY_MANUAL_FIELDS).map(([key, label]) => `
     <div class="field" style="margin-bottom:0">
       <label style="font-size:9px;margin-bottom:2px">${label}</label>
       <input type="number" min="0" step="any" class="wk-f" data-k="${key}" value="${val(key)}" placeholder="0" style="padding:4px;height:28px;font-size:11px">
     </div>`).join('');
   const newCust = vals.customers_acquired != null && vals.customers_acquired !== '' ? ` data-new-cust="${parseInt(vals.customers_acquired) || 0}"` : '';
+  if (isStore) {
+    const custom = brandWebsiteSource(activeBrand) === 'custom';
+    const title = custom ? 'Website sales · custom website' : 'Website sales · Shopify';
+    const hint = custom
+      ? 'Type in the website’s figures for this week. Customers and sessions are optional.'
+      : 'Filled in by the Shopify pull. Check before generating.';
+    return `
+    <div class="wk-manual-row" data-side="${side}" data-channel="shopify"${newCust} style="background:var(--blue-soft);padding:10px;border-radius:8px;border:1px solid rgba(11,87,208,0.25)">
+      <div style="margin-bottom:6px">
+        <div style="font-weight:700;font-size:11px;color:var(--dark)">${title}</div>
+        <div style="font-size:10px;color:var(--mid);margin-top:2px">${hint}</div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:6px">${fields}</div>
+    </div>`;
+  }
   return `
     <div class="wk-manual-row" data-side="${side}" data-channel="${chName}"${newCust} style="background:var(--off);padding:10px;border-radius:8px;border:1px solid var(--border)">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
@@ -5396,8 +5429,12 @@ async function pullWeeklyFromApis() {
     applyWeeklyPulled('current', stats.current.channels);
     applyWeeklyPulled('previous', stats.previous.channels);
 
+    const customSite = brandWebsiteSource(activeBrand) === 'custom';
     const label = { shopify: 'Shopify', meta: 'Meta', google_ads: 'Google Ads' };
-    const parts = Object.keys(label).map(k => conn[k] ? `${label[k]} ✓` : `${label[k]} — not connected`);
+    const parts = Object.keys(label)
+      .filter(k => !(customSite && k === 'shopify'))
+      .map(k => conn[k] ? `${label[k]} ✓` : `${label[k]} — not connected`);
+    if (customSite) parts.unshift('Website sales — type them in below');
     const empty = !Object.keys(stats.current.channels || {}).length;
     const tone = warnings.length || empty || parts.some(p => p.includes('not connected')) ? 'warn' : 'ok';
     setWeeklyPullStatus(tone,
@@ -5464,6 +5501,9 @@ async function submitGenerateReport() {
   const manual = collectWeeklyManual();
   if (type === 'weekly' && Object.keys(manual.current).length === 0) {
     return alert('Enter at least one channel’s numbers for this week before generating.');
+  }
+  if (type === 'weekly' && !(parseFloat((manual.current.shopify || {}).revenue) > 0)) {
+    return alert('Enter this week’s website sales before generating. The report is built around them.');
   }
 
   generateBtn.disabled = true;
@@ -5561,7 +5601,8 @@ async function loadReportDetails(reportId) {
       const revVal = parseFloat(m.revenue || m.sales) || 0;
       if ((m.spend && parseFloat(m.spend) > 0) || revVal > 0 || (m.conversions && parseInt(m.conversions) > 0)) {
         activeChannels[ch] = m;
-      } else {
+      } else if (!NON_AD_CHANNELS.includes(ch)) {
+        // Only an ad channel can be an untapped ad opportunity; the website row never is.
         untappedChannels[ch] = m;
       }
     });
@@ -5727,8 +5768,40 @@ function renderReportCharts(channels, totals) {
   });
 }
 
-async function saveReportNotes() {
+// Replace this report's highlights / next steps with a fresh AI draft built from its saved numbers.
+async function regenWeeklyNotes() {
   if (!activeReportId) return;
+  if (!confirm('Replace the current highlights and next steps with a new AI draft? Your edits here will be lost.')) return;
+  const btn = document.getElementById('btn-regen-notes');
+  if (btn) { btn.disabled = true; btn.textContent = 'Rewriting…'; }
+  try {
+    const r = await api('/api/reports?action=regen_notes', 'POST', { id: activeReportId });
+    if (r && r.ok) {
+      const toLines = s => (s || '').split(/<br\s*\/?>/i).map(x => x.replace(/^•\s*/, '').trim()).filter(Boolean).join('\n');
+      document.getElementById('rep-notes-hl').value = toLines(r.highlights);
+      document.getElementById('rep-notes-ns').value = toLines(r.next_steps);
+      if (r.ai_error) alert(`The AI couldn't be reached (${r.ai_error}), so a summary was built from the numbers instead. Edit it as needed.`);
+      else showToast('New summary drafted. Edit it, then save.', 'success');
+    }
+  } catch (e) {
+    alert('Could not rewrite the summary: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Rewrite with AI'; }
+  }
+}
+
+async function saveAndOpenClientReport() {
+  const url = document.getElementById('rep-share-link-input').value;
+  const win = window.open('about:blank', '_blank');   // opened now so the popup isn't blocked
+  const ok = await saveReportNotes();
+  if (win) {
+    // edit=1 opens the report page with highlights / next steps editable in place (team only).
+    if (ok && url) win.location = url + (url.includes('?') ? '&' : '?') + 'edit=1'; else win.close();
+  }
+}
+
+async function saveReportNotes() {
+  if (!activeReportId) return false;
   const hlRaw = document.getElementById('rep-notes-hl').value;
   const nsRaw = document.getElementById('rep-notes-ns').value;
 
@@ -5746,10 +5819,13 @@ async function saveReportNotes() {
       next_steps
     });
     if (r && r.ok) {
-      showToast('Client notes saved successfully!', 'success');
+      showToast('Client notes saved', 'success');
+      return true;
     }
+    return false;
   } catch (e) {
     alert('Failed to save notes: ' + e.message);
+    return false;
   }
 }
 
@@ -7253,6 +7329,7 @@ async function editBrandIntegrations(slug) {
   } catch(e) {}
   
   // Reset fields
+  document.getElementById('int-website-source').value = int.website_source === 'custom' ? 'custom' : 'shopify';
   document.getElementById('int-shopify-enabled').checked = !!int.shopify_enabled;
   document.getElementById('int-shopify-subdomain').value = int.shopify_subdomain || '';
   document.getElementById('int-shopify-token').value = int.shopify_access_token ? '••••••••••••••••' : '';
@@ -7301,6 +7378,7 @@ async function submitEditBrand() {
   const metaToken = readToken('int-meta-token');
   
   const intPayload = {
+    website_source: document.getElementById('int-website-source').value === 'custom' ? 'custom' : 'shopify',
     shopify_enabled: document.getElementById('int-shopify-enabled').checked,
     shopify_subdomain: document.getElementById('int-shopify-subdomain').value.trim(),
     
@@ -7324,6 +7402,13 @@ async function submitEditBrand() {
     // Stay open after saving — closing immediately forced re-opening the modal just to
     // confirm the save landed or to keep configuring another tab (e.g. Meta after Shopify).
     _editBrandDirty = false;
+    // Refresh the cached brand list too, so screens such as the weekly builder see the new
+    // settings (e.g. website platform) without a page reload.
+    const fresh = await api('/api/brands');
+    if (fresh) {
+      allBrands = fresh;
+      if (activeBrand) activeBrand = allBrands.find(b => b.id === activeBrand.id) || activeBrand;
+    }
     renderAdminBrands();
   } else {
     alert(r?.error || 'Failed to save brand integrations.');

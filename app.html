@@ -14,7 +14,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
-<script src="assets/app.js?v=55"></script>
+<script src="assets/app.js?v=56"></script>
 </head>
 <body>
 <div class="shell">
@@ -820,7 +820,12 @@
                   <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--mid);margin-bottom:5px">Action Plan (Next Steps)</div>
                   <textarea id="rep-notes-ns" style="font-size:12px;min-height:85px;width:100%;resize:vertical"></textarea>
                 </div>
+                <div style="font-size:10.5px;color:var(--mid);line-height:1.4">One point per line. The client report and its PDF show exactly what you save here.</div>
                 <button class="btn primary sm" onclick="saveReportNotes()" style="justify-content:center;margin-top:4px;font-weight:700">Save Report Notes</button>
+                <div style="display:flex;gap:8px">
+                  <button class="btn sm" id="btn-regen-notes" onclick="regenWeeklyNotes()" style="flex:1;justify-content:center">Rewrite with AI</button>
+                  <button class="btn sm" onclick="saveAndOpenClientReport()" style="flex:1;justify-content:center">Edit on report page</button>
+                </div>
               </div>
             </div>
             <div class="card" style="padding:16px;margin-bottom:0">
@@ -1871,6 +1876,13 @@
     <div style="display:flex;flex-direction:column;gap:14px;min-height:220px">
       <!-- Shopify Tab content -->
       <div id="panel-int-shopify" class="integration-panel-tab" style="display:none">
+        <div class="field" style="margin-bottom:12px">
+          <label>Website platform &mdash; where this brand's website sales come from</label>
+          <select id="int-website-source">
+            <option value="shopify">Shopify (pulled automatically)</option>
+            <option value="custom">Custom website (sales typed in by the team)</option>
+          </select>
+        </div>
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
           <input type="checkbox" id="int-shopify-enabled" style="width:auto;margin:0">
           <label for="int-shopify-enabled" style="font-weight:700;cursor:pointer;margin:0;font-size:12.5px;color:var(--dark)">Enable Shopify Sync</label>

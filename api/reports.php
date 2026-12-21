@@ -337,6 +337,160 @@ function channelSummaryLines(array $channels): array {
     return $out;
 }
 
+// Indian digit grouping for rupee amounts: 385000 -> "3,85,000".
+function inrGroup(float $v): string {
+    $n = (string)(int)round(abs($v));
+    if (strlen($n) > 3) {
+        $rest = preg_replace('/(\d)(?=(\d\d)+$)/', '$1,', substr($n, 0, -3));
+        $n = $rest . ',' . substr($n, -3);
+    }
+    return ($v < 0 ? '-' : '') . $n;
+}
+
+// Bullet text stored in reports.highlights / next_steps: "• one<br>• two". Plain text per line;
+// the client page escapes it when rendering.
+function bulletsToStored(array $items): string {
+    $out = [];
+    foreach ($items as $it) {
+        $t = trim(preg_replace('/\s+/', ' ', strip_tags((string)$it)));
+        $t = preg_replace('/^[•\-\*]\s*/u', '', $t);
+        if ($t !== '') $out[] = '• ' . $t;
+    }
+    return implode('<br>', $out);
+}
+
+// The weekly report's highlights / things to watch / next steps. Every brand sells through its
+// own website (Shopify, or rarely a custom site typed in by hand), so the write-up starts from
+// website sales and explains them through the ad channels. The AI gets exact figures for this
+// week and last week and must cite them; if the call fails, short number-based lines are built
+// from the same figures so the boxes are never empty or generic.
+// Returns ['highlights' => string, 'blockers' => string, 'next_steps' => string, 'error' => ?string].
+function weeklyNarrative(string $brandName, array $reportData): array {
+    $cur   = $reportData['channels'] ?? [];
+    $prev  = $reportData['prev_period']['channels'] ?? [];
+    $h     = $reportData['headline'] ?? [];
+    $ph    = $reportData['prev_period']['headline'] ?? [];
+    $custom = ($reportData['website_source'] ?? 'shopify') === 'custom';
+    $siteName = $custom ? 'website' : 'website (Shopify)';
+
+    $num = fn($a, $k) => (float)($a[$k] ?? 0);
+    $pct = fn($c, $p) => $p > 0 ? round(($c - $p) / $p * 100, 1) : null;
+    $chg = function ($c, $p) use ($pct) {
+        $v = $pct($c, $p);
+        return $v === null ? 'no previous week' : (($v > 0 ? '+' : '') . $v . '% vs last week');
+    };
+    $inr = fn($v) => '₹' . inrGroup((float)$v);
+
+    $site  = $cur['shopify'] ?? [];
+    $psite = $prev['shopify'] ?? [];
+    $sRev = $num($site, 'revenue');  $psRev = $num($psite, 'revenue');
+    $sOrd = $num($site, 'conversions'); $psOrd = $num($psite, 'conversions');
+    $sCus = $num($site, 'customers'); $psCus = $num($psite, 'customers');
+    $sSes = $num($site, 'impressions'); $psSes = $num($psite, 'impressions');
+    $adSp = (float)($h['spend'] ?? 0);  $padSp = (float)($ph['spend'] ?? 0);
+    $adRv = (float)($h['revenue'] ?? 0); $padRv = (float)($ph['revenue'] ?? 0);
+    $mer  = $adSp > 0 ? round($sRev / $adSp, 2) : 0;
+    $pmer = $padSp > 0 ? round($psRev / $padSp, 2) : 0;
+
+    $facts = "Brand: {$brandName}\nWeek: {$reportData['period_start']} to {$reportData['period_end']} (previous week: "
+        . ($reportData['prev_period']['start'] ?? '?') . " to " . ($reportData['prev_period']['end'] ?? '?') . ")\n\n";
+    $facts .= "WEBSITE SALES — all sales on the {$siteName}, ads included:\n";
+    $facts .= "- Website sales: {$inr($sRev)} (last week {$inr($psRev)}, {$chg($sRev, $psRev)})\n";
+    $facts .= "- Website orders: " . number_format($sOrd) . " (last week " . number_format($psOrd) . ", {$chg($sOrd, $psOrd)})\n";
+    if ($sOrd > 0) $facts .= "- Average order value: {$inr($sRev / $sOrd)}" . ($psOrd > 0 ? " (last week {$inr($psRev / $psOrd)})" : '') . "\n";
+    if ($sCus > 0) $facts .= "- Customers: " . number_format($sCus) . " ({$chg($sCus, $psCus)})\n";
+    if ($sSes > 0) $facts .= "- Sessions: " . number_format($sSes) . " ({$chg($sSes, $psSes)})" . ($sOrd > 0 ? ", conversion rate " . round($sOrd / $sSes * 100, 2) . "%" : '') . "\n";
+    $facts .= "- Overall ROAS (website sales / total ad spend): {$mer}x (last week {$pmer}x)\n\n";
+    $facts .= "ADS — total across " . (implode(' + ', array_map('ucfirst', $h['channels_counted'] ?? [])) ?: 'no ad channels') . ":\n";
+    $facts .= "- Ad spend: {$inr($adSp)} (last week {$inr($padSp)}, {$chg($adSp, $padSp)})\n";
+    $facts .= "- Revenue the ad platforms report: {$inr($adRv)} ({$chg($adRv, $padRv)}); this is already inside website sales, never add them\n";
+    if ($sRev > 0) $facts .= "- Share of website sales the ads claim: " . round($adRv / $sRev * 100) . "%\n";
+    $facts .= "\nPER AD CHANNEL:\n";
+
+    $adChannels = [];
+    foreach (($h['channels_counted'] ?? []) as $name) {
+        $c = $cur[$name] ?? []; $p = $prev[$name] ?? [];
+        $sp = $num($c, 'spend'); $rv = $num($c, 'revenue'); $or = $num($c, 'conversions');
+        $psp = $num($p, 'spend'); $prv = $num($p, 'revenue'); $por = $num($p, 'conversions');
+        $roas = $sp > 0 ? round($rv / $sp, 2) : 0; $proas = $psp > 0 ? round($prv / $psp, 2) : 0;
+        $adChannels[$name] = ['spend' => $sp, 'roas' => $roas, 'proas' => $proas];
+        $line = "- " . ucfirst($name) . ": spend {$inr($sp)} ({$chg($sp, $psp)}), revenue {$inr($rv)} ({$chg($rv, $prv)}), ROAS {$roas}x (last week {$proas}x), orders " . number_format($or) . " ({$chg($or, $por)})";
+        if ($or > 0) $line .= ", cost per order {$inr($sp / $or)}" . ($por > 0 ? " (last week {$inr($psp / $por)})" : '');
+        $clk = $num($c, 'clicks'); $imp = $num($c, 'impressions');
+        if ($imp > 0 && $clk > 0) $line .= ", CTR " . round($clk / $imp * 100, 2) . "%";
+        $facts .= $line . "\n";
+    }
+
+    $system = "You write the summary of a weekly performance report that a digital marketing agency sends to its client, an online brand that sells on its own website. "
+        . "Write in plain, confident English a business owner understands. Rules: "
+        . "1) Every point must cite at least one exact figure from the data (₹ amounts, %, ROAS) and say what it means for the business. "
+        . "2) Start from website sales, then explain them through the ad channels. "
+        . "3) Never add ad-platform revenue to website sales; ads revenue is part of website sales. "
+        . "4) No generic advice. Each next step names a channel or the website, a concrete action, and an amount, % or target where sensible. "
+        . "5) Keep each point to one sentence of at most 25 words. No headings, no emoji, no markdown. "
+        . "6) Do not invent figures, campaigns or creatives that are not in the data. If there is no previous week, describe this week only. "
+        . "7) Be honest. If website sales or ROAS fell, the first highlight states the drop plainly with its figure, followed by anything that genuinely improved; "
+        . "never present a decline as good news. Next steps must address the biggest drop first, and never suggest raising spend on a channel whose ROAS fell. "
+        . "Respond ONLY with JSON: {\"highlights\": [3 strings: the week's key results, good or bad], \"next_steps\": [3 strings: actions for next week]}.";
+
+    try {
+        $ai = callJSON($system, $facts, 900);
+        $hl = is_array($ai['highlights'] ?? null) ? $ai['highlights'] : [];
+        $ns = is_array($ai['next_steps'] ?? null) ? $ai['next_steps'] : [];
+        if (!$hl || !$ns) throw new Exception('The AI summary came back empty.');
+        return ['highlights' => bulletsToStored(array_slice($hl, 0, 4)), 'blockers' => '',
+                'next_steps' => bulletsToStored(array_slice($ns, 0, 4)), 'error' => null];
+    } catch (Throwable $e) {
+        // Number-based fallback so the client never sees an empty or generic box.
+        // Honest in a bad week: a drop is stated plainly, and spend is never scaled on a falling ROAS.
+        $hl = []; $ns = [];
+        if ($sRev <= 0) {
+            $hl[] = "No website sales were recorded for this week.";
+            $ns[] = "Check that the website and its sales tracking are working, then re-run this report.";
+        } else {
+            $hl[] = "Website sales were " . $inr($sRev) . ($psRev > 0 ? " (" . $chg($sRev, $psRev) . ")" : '') . " from " . number_format($sOrd) . " orders.";
+        }
+        if ($adSp > 0 && $sRev > 0) $hl[] = "Every ₹1 spent on ads returned ₹{$mer} in website sales" . ($pmer > 0 ? " (last week ₹{$pmer})." : '.');
+
+        $best = null; $worst = null; $dead = [];
+        foreach ($adChannels as $name => $m) {
+            if ($m['spend'] <= 0) continue;
+            if ($m['roas'] <= 0) { $dead[] = $name; continue; }   // spent but no sales reported
+            if ($best === null || $m['roas'] > $adChannels[$best]['roas']) $best = $name;
+            if ($worst === null || $m['roas'] < $adChannels[$worst]['roas']) $worst = $name;
+        }
+        if ($best) {
+            $b = $adChannels[$best];
+            $hl[] = ucfirst($best) . " returned {$b['roas']}x ROAS" . ($b['proas'] > 0 ? " (last week {$b['proas']}x)." : '.');
+        }
+        foreach ($dead as $name) {
+            $hl[] = ucfirst($name) . " spent " . $inr($adChannels[$name]['spend']) . " but reported no sales this week.";
+        }
+
+        $siteMove = $pct($sRev, $psRev);
+        if ($sRev > 0 && $siteMove !== null && $siteMove <= -10) {
+            $ns[] = "Find the cause of the " . abs($siteMove) . "% drop in website sales: check stock, prices, offers and checkout first.";
+        }
+        foreach ($dead as $name) {
+            $ns[] = "Pause or rework " . ucfirst($name) . " campaigns: " . $inr($adChannels[$name]['spend']) . " spent with no reported sales.";
+        }
+        if ($best) {
+            $b = $adChannels[$best];
+            if ($b['proas'] > 0 && $b['roas'] < $b['proas']) {
+                $ns[] = "Hold " . ucfirst($best) . " spend until ROAS recovers from {$b['roas']}x towards last week's {$b['proas']}x; refresh the weakest ads.";
+            } elseif ($siteMove === null || $siteMove > -10) {
+                $ns[] = "Raise " . ucfirst($best) . " spend by 10% while its ROAS stays above " . max(1, round($b['roas'] * 0.85, 1)) . "x.";
+            }
+        }
+        if ($worst && $worst !== $best && $adChannels[$worst]['roas'] < $adChannels[$best]['roas'] * 0.7) {
+            $ns[] = "Review " . ucfirst($worst) . " campaigns: ROAS is {$adChannels[$worst]['roas']}x against {$adChannels[$best]['roas']}x on " . ucfirst($best) . ".";
+        }
+        if ($sOrd > 0 && count($ns) < 3) $ns[] = "Lift average order value above " . $inr(ceil($sRev / $sOrd / 50) * 50 + 50) . " with a bundle or free-shipping threshold.";
+        $hl = array_slice($hl, 0, 4); $ns = array_slice($ns, 0, 4);
+        return ['highlights' => bulletsToStored($hl), 'blockers' => '', 'next_steps' => bulletsToStored($ns), 'error' => $e->getMessage()];
+    }
+}
+
 // The monthly deck's written analysis, from a finished report_data: an executive summary, a
 // per-metric "why" for the MoM table, per-product drivers, funnel diagnostics, 4 inference cards,
 // 4 recommendation cards, and AI-drafted "Executed Initiatives" / "Strategy Deep-Dive" copy
@@ -790,6 +944,8 @@ if ($method === 'POST' && $action === 'create') {
         'gross_revenue' => $grossRevenue,
         'gross_roas' => $grossRoas,
         'comparisons' => $comparisons,
+        // Where website sales come from, so the client page can label them: 'shopify' or 'custom'.
+        'website_source' => ((json_decode($brand['integrations_json'] ?? '{}', true) ?: [])['website_source'] ?? '') === 'custom' ? 'custom' : 'shopify',
         'prev_period' => [
             'start' => $prevStartDateStr,
             'end' => $prevEndDateStr,
@@ -849,8 +1005,12 @@ if ($method === 'POST' && $action === 'create') {
         $reportData['ai'] = $narrative['ai'];
         $aiHighlights = $narrative['highlights'];
         $aiError = $narrative['error'];
+    } elseif ($reportType === 'weekly') {
+        $narrative = weeklyNarrative($brand['name'], $reportData);
+        $aiHighlights = ['highlights' => $narrative['highlights'], 'blockers' => $narrative['blockers'], 'next_steps' => $narrative['next_steps']];
+        $aiError = $narrative['error'];
     } else {
-        // Weekly reports keep the original lightweight summary-only call.
+        // Any other report type keeps the original lightweight summary-only call.
         try {
             $systemMsg = "You are a professional performance marketing dashboard. Analyze the data and generate short summary notes explaining what happened this week and why, grounded in the numbers given (cite the actual figures and the week-over-week moves). Respond ONLY in valid JSON format matching this schema: {\"highlights\": \"HTML bullet points of what went well\", \"blockers\": \"HTML bullet points of performance blockers or concerns\", \"next_steps\": \"HTML bullet points of next actions\"}. Do not write any markdown fences or surrounding text, just the raw JSON.";
             $userMsg = "Brand: {$brand['name']}\nReport Type: Weekly\nPeriod: {$startDate} to {$endDate}\nPrevious week: {$prevStartDateStr} to {$prevEndDateStr}\n\n";
@@ -1123,6 +1283,22 @@ if ($method === 'POST' && $action === 'save_notes') {
     
     dbRun('UPDATE reports SET highlights=?, blockers=?, next_steps=? WHERE id=?', [$hl, $bl, $ns, $id]);
     json_out(['ok' => true]);
+}
+
+// POST rewrite a weekly report's highlights / next steps from its saved numbers (replaces any edits)
+if ($method === 'POST' && $action === 'regen_notes') {
+    set_time_limit(120);
+    $id = bodyGet('id', '');
+    if (!$id) json_err('Report ID required');
+
+    $report = dbGet('SELECT r.*, b.slug, b.name AS brand_name FROM reports r JOIN brands b ON b.id = r.brand_id WHERE r.id=?', [$id]);
+    if (!$report || !canAccessBrand($user, $report['slug'])) json_err('Access denied', 403);
+    if ($report['report_type'] !== 'weekly') json_err('Only weekly report summaries are rewritten here');
+
+    $data = json_decode($report['report_data'] ?? '{}', true) ?: [];
+    $n = weeklyNarrative($report['brand_name'], $data);
+    dbRun('UPDATE reports SET highlights=?, blockers=?, next_steps=? WHERE id=?', [$n['highlights'], $n['blockers'], $n['next_steps'], $id]);
+    json_out(['ok' => true, 'highlights' => $n['highlights'], 'blockers' => $n['blockers'], 'next_steps' => $n['next_steps'], 'ai_error' => $n['error']]);
 }
 
 // DELETE delete a report
