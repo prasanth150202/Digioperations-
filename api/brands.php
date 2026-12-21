@@ -8,12 +8,13 @@ function obfuscateIntegrations(?string $json): ?string {
     if (!$json) return null;
     $arr = json_decode($json, true);
     if (!is_array($arr)) return $json;
-    $keysToObfuscate = ['shopify_access_token', 'meta_access_token'];
+    $keysToObfuscate = ['shopify_access_token', 'meta_access_token', 'shopify_client_secret'];
     foreach ($keysToObfuscate as $k) {
         if (!empty($arr[$k])) {
             $arr[$k] = str_repeat('·', 8);
         }
     }
+    unset($arr['shopify_token_cache']); // left by an earlier version; tokens are no longer stored
     return json_encode($arr);
 }
 
@@ -98,11 +99,17 @@ if ($method === 'PUT' && $id) {
         if (!is_array($incoming)) $incoming = json_decode($incoming, true) ?: [];
         $existing = json_decode($brand['integrations_json'] ?? '{}', true) ?: [];
         
+        // Token outcome keys are written only by shopify_auth.php, never by the form.
+        unset($incoming['shopify_token_cache'], $incoming['shopify_token_fetched_at'], $incoming['shopify_token_scope'], $incoming['shopify_token_error'], $incoming['shopify_token_error_at']);
         $merged = array_merge($existing, $incoming);
         foreach ($incoming as $k => $v) {
             if ($v === str_repeat('·', 8) && isset($existing[$k])) {
                 $merged[$k] = $existing[$k];
             }
+        }
+        // A new store, client ID, secret or connection method makes the cached 24-hour token invalid.
+        foreach (['shopify_subdomain', 'shopify_client_id', 'shopify_client_secret', 'shopify_auth_mode'] as $k) {
+            if (($merged[$k] ?? '') !== ($existing[$k] ?? '')) { unset($merged['shopify_token_cache'], $merged['shopify_token_error'], $merged['shopify_token_error_at'], $merged['shopify_token_fetched_at'], $merged['shopify_token_scope']); break; }
         }
         // Normalize the Shopify subdomain field on save — the label asks for just the bare
         // subdomain, but pasting a full URL (e.g. "http://blackape.myshopify.com") silently

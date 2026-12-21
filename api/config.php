@@ -279,6 +279,27 @@ function db(bool $forceReconnect = false): PDO {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
         } catch (Throwable $migrationErr) {}
 
+        // Self-healing migration for report_manual_inputs: the monthly form a brand's team fills in
+        // (through a shareable link, no login) for the channels no API covers — email, WhatsApp,
+        // SMS, push, marketplaces, offline stores, influencer work — plus notes on the work done.
+        try {
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `report_manual_inputs` (
+              `id`             VARCHAR(36)  NOT NULL PRIMARY KEY,
+              `brand_id`       VARCHAR(36)  NOT NULL,
+              `period_month`   CHAR(7)      NOT NULL,
+              `token`          VARCHAR(64)  NOT NULL,
+              `data_json`      LONGTEXT     NULL,
+              `submitted_name` VARCHAR(120) NULL,
+              `submitted_at`   DATETIME     NULL,
+              `expires_at`     DATETIME     NOT NULL,
+              `created_by`     VARCHAR(120) NULL,
+              `created_at`     DATETIME     NOT NULL DEFAULT NOW(),
+              UNIQUE KEY `uniq_rmi_brand_month` (`brand_id`, `period_month`),
+              UNIQUE KEY `uniq_rmi_token` (`token`),
+              CONSTRAINT `fk_rmi_brand` FOREIGN KEY (`brand_id`) REFERENCES `brands`(`id`) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+        } catch (Throwable $migrationErr) {}
+
         // Seed intelligence API key settings rows if not present
         try {
             foreach (['firecrawl_api_key','tavily_api_key','serpapi_api_key','jina_api_key'] as $k) {
@@ -457,3 +478,32 @@ if (isset($_SERVER['HTTP_ORIGIN'])) {
 header('Access-Control-Allow-Methods: GET,POST,PUT,DELETE,OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type');
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); exit; }
+
+
+// ── Numbers that come from the APIs ─────────────────────────
+// Shopify, Meta and Google Ads numbers are pulled by api/sync.php and must never be typed over,
+// in reports or in the daily budget grid.
+/** The channels this brand pulls from the APIs: shopify (unless its website is custom), meta, google. */
+function apiConnectedChannels(array $brand): array {
+    $int = json_decode($brand['integrations_json'] ?? '{}', true) ?: [];
+    $out = [];
+    if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && ($int['website_source'] ?? '') !== 'custom') $out[] = 'shopify';
+    if (!empty($int['meta_ad_account_ids'])) $out[] = 'meta';
+    if (!empty($int['google_ads_enabled']) && !empty($int['google_ads_customer_id'])) $out[] = 'google';
+    return $out;
+}
+
+/**
+ * A day typed into the budget grid, merged with what is saved for that day: the brand's API
+ * channels keep their synced numbers (whatever was typed), every other channel takes the typed
+ * values, and saved channels the form didn't send are kept.
+ */
+function mergeTypedDayChannels(array $brand, array $typed, ?string $savedJson): array {
+    $api = apiConnectedChannels($brand);
+    $out = json_decode($savedJson ?? '{}', true) ?: [];
+    foreach ($typed as $ch => $v) {
+        if (in_array(strtolower((string)$ch), $api, true)) continue;
+        $out[$ch] = $v;
+    }
+    return $out;
+}

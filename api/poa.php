@@ -99,13 +99,28 @@ if ($method === 'GET' && $action === 'brand_context') {
         $dayRows = dbAll("SELECT * FROM budget_days WHERE month_id = ?", [$budgetMonth['id']]);
         foreach ($dayRows as $dr) {
             $chData = json_decode($dr['channels_json'] ?? '{}', true);
+                if (!is_array($chData)) $chData = [];
             foreach ($chData as $chVals) {
                 if (isset($chVals['sales'])) $actualSales += (float)$chVals['sales'];
                 if (isset($chVals['spend'])) $actualSpend += (float)$chVals['spend'];
             }
-            // Legacy fallbacks
-            $actualSales += (float)($dr['meta_sales'] ?? 0) + (float)($dr['google_sales'] ?? 0) + (float)($dr['mp_sales'] ?? 0) + (float)($dr['ret_sales'] ?? 0);
-            $actualSpend += (float)($dr['meta_spend'] ?? 0) + (float)($dr['google_spend'] ?? 0) + (float)($dr['mp_spend'] ?? 0) + (float)($dr['ret_spend'] ?? 0);
+            // Old per-column values count only for a channel the day's channel data doesn't have
+
+            // (as in the budget grid); adding both counted every grid-saved day twice.
+
+            foreach (['meta' => 'meta', 'google' => 'google', 'mp' => 'mp', 'marketplace' => 'mp', 'ret' => 'ret', 'retention' => 'ret'] as $chKey => $col) {
+
+                if ($chKey !== $col) continue;
+
+                $hasJson = isset($chData[$chKey]) || ($col === 'mp' && isset($chData['marketplace'])) || ($col === 'ret' && isset($chData['retention']));
+
+                if ($hasJson) continue;
+
+                $actualSales += (float)($dr["{$col}_sales"] ?? 0);
+
+                $actualSpend += (float)($dr["{$col}_spend"] ?? 0);
+
+            }
         }
     }
 
@@ -280,12 +295,28 @@ if ($method === 'POST' && $action === 'generate') {
             $dayRows = dbAll("SELECT * FROM budget_days WHERE month_id = ?", [$budgetMonth['id']]);
             foreach ($dayRows as $dr) {
                 $chData = json_decode($dr['channels_json'] ?? '{}', true);
+                if (!is_array($chData)) $chData = [];
                 foreach ($chData as $chVals) {
                     if (isset($chVals['sales'])) $actualSales += (float)$chVals['sales'];
                     if (isset($chVals['spend'])) $actualSpend += (float)$chVals['spend'];
                 }
-                $actualSales += (float)($dr['meta_sales'] ?? 0) + (float)($dr['google_sales'] ?? 0) + (float)($dr['mp_sales'] ?? 0) + (float)($dr['ret_sales'] ?? 0);
-                $actualSpend += (float)($dr['meta_spend'] ?? 0) + (float)($dr['google_spend'] ?? 0) + (float)($dr['mp_spend'] ?? 0) + (float)($dr['ret_spend'] ?? 0);
+                // Old per-column values count only for a channel the day's channel data doesn't have
+
+                // (as in the budget grid); adding both counted every grid-saved day twice.
+
+                foreach (['meta' => 'meta', 'google' => 'google', 'mp' => 'mp', 'marketplace' => 'mp', 'ret' => 'ret', 'retention' => 'ret'] as $chKey => $col) {
+
+                    if ($chKey !== $col) continue;
+
+                    $hasJson = isset($chData[$chKey]) || ($col === 'mp' && isset($chData['marketplace'])) || ($col === 'ret' && isset($chData['retention']));
+
+                    if ($hasJson) continue;
+
+                    $actualSales += (float)($dr["{$col}_sales"] ?? 0);
+
+                    $actualSpend += (float)($dr["{$col}_spend"] ?? 0);
+
+                }
             }
         }
 

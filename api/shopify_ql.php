@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/shopify_auth.php';
 // ShopifyQL through the Admin GraphQL API: the same numbers Shopify's own Analytics screens show
 // (Total sales, new customers, customers). Needs the store's access token to have the
 // `read_reports` scope; without it every call returns ['error' => ...] and callers fall back.
@@ -94,14 +95,16 @@ function shopifyCustomersFromQL(string $sub, string $token, string $start, strin
     return (int)($r['rows'][0]['customers'] ?? 0);
 }
 
-/** A brand's Shopify store subdomain and real (unmasked) token, or null if not connected. */
+/** A brand's Shopify store subdomain and a usable Admin API token, or null if not connected.
+ *  Brands connected with a client ID and secret get a 24-hour token, renewed as needed. */
 function brandShopifyCreds(string $brandId): ?array {
     $b = dbGet('SELECT integrations_json FROM brands WHERE id=?', [$brandId]);
     $int = json_decode($b['integrations_json'] ?? '{}', true) ?: [];
     $sub = trim($int['shopify_subdomain'] ?? '');
-    $tok = trim($int['shopify_access_token'] ?? '');
-    if (empty($int['shopify_enabled']) || $sub === '' || $tok === '') return null;
-    return ['sub' => $sub, 'token' => $tok];
+    if (empty($int['shopify_enabled']) || $sub === '') return null;
+    $t = shopifyAccessToken($brandId);
+    if (empty($t['token'])) return null;
+    return ['sub' => $sub, 'token' => $t['token']];
 }
 
 /**
@@ -255,4 +258,72 @@ function shopifyCountNewAbandoned(array $people, array $firstOrderAt, string $st
         $n++;
     }
     return $n;
+}
+
+// ── ORDER ATTRIBUTION ──
+// One channel per order. Shopify Analytics can show several attribution models (last click,
+// first click, any click, linear…); "any click" credits one order to every channel it touched,
+// so channel rows add up to more than the store sold. The deck uses a single-touch model — last
+// non-direct click, Shopify's default — so every order lands in exactly one row.
+
+const SHOPIFY_PAID_CHANNELS = ['Meta Ads', 'Google Ads', 'Other Paid'];
+
+/**
+ * The channel one visit came from, or null when it carries no signal (a direct visit).
+ * $v: a Shopify CustomerVisit (source, referrerUrl, landingPage, utmParameters{source,medium,campaign})
+ *     or the order fallback ['landing' => landing_site, 'referrer' => referring_site].
+ */
+function shopifyVisitChannel(?array $v): ?string {
+    if (!$v) return null;
+    $landing = (string)($v['landingPage'] ?? $v['landing'] ?? '');
+    $referrer = strtolower((string)($v['referrerUrl'] ?? $v['referrer'] ?? ''));
+    $q = [];
+    $qs = parse_url($landing, PHP_URL_QUERY);
+    if ($qs === null && strpos($landing, '?') !== false) $qs = substr($landing, strpos($landing, '?') + 1);
+    if ($qs) parse_str($qs, $q);
+    $utm = $v['utmParameters'] ?? [];
+    $src = strtolower(trim((string)($utm['source'] ?? $q['utm_source'] ?? '')));
+    $med = strtolower(trim((string)($utm['medium'] ?? $q['utm_medium'] ?? '')));
+    $cmp = strtolower(trim((string)($utm['campaign'] ?? $q['utm_campaign'] ?? '')));
+    $shopSource = strtolower(trim((string)($v['source'] ?? '')));
+
+    $paidMedium = (bool)preg_match('/^(cpc|ppc|paid|paidsocial|paid_social|paid-social|paid social|cpm|cpa|ad|ads|display|retargeting|remarketing|pmax|shopping_ads)$/', $med);
+    $organicMedium = (bool)preg_match('/^(social|organic|referral|bio|link_in_bio|post|story|profile)$/', $med);
+    $isMeta = (bool)preg_match('/^(fb|ig|an|msg|meta|facebook|instagram|threads)$|facebook|instagram/', $src);
+    $isGoogle = (bool)preg_match('/google|youtube|^yt$/', $src);
+
+    // WhatsApp, email and SMS go by source/medium first: a broadcast link is owned media even
+    // when its UTM names a campaign.
+    if (preg_match('/whatsapp|zingbot|wati|interakt|gallabox|aisensy|^wa$/', $src . ' ' . $med)) return 'WhatsApp';
+    if (preg_match('/^(email|e-mail|newsletter|mail)$/', $med) || preg_match('/klaviyo|mailchimp|omnisend|sendinblue|brevo|^email$|shopify_email/', $src)) return 'Email';
+    if ($med === 'sms' || preg_match('/^sms$|postscript|attentive/', $src)) return 'SMS';
+    if ($med === 'push' || preg_match('/pushowl|onesignal|^push$/', $src)) return 'Push';
+
+    if ($isMeta) {
+        if ($paidMedium) return 'Meta Ads';
+        if ($organicMedium) return 'Meta Organic';
+        // No medium: an agency ad URL template names the campaign (and often utm_id / ad ids);
+        // Shopify's own link-in-bio and profile links don't.
+        if (($cmp !== '' && strpos($cmp, 'bio') === false) || isset($q['utm_id']) || isset($q['h_ad_id'])) return 'Meta Ads';
+        return 'Meta Organic';
+    }
+    if (isset($q['gclid']) || isset($q['gbraid']) || isset($q['wbraid']) || isset($q['gad_source'])) return 'Google Ads';
+    if ($isGoogle) return $paidMedium ? 'Google Ads' : 'Google Organic';
+    if ($src !== '') return $paidMedium ? 'Other Paid' : 'Other';
+    if (isset($q['fbclid'])) return 'Meta Organic';   // a link click from Facebook / Instagram without UTMs
+
+    // No UTMs: the referring site, then what Shopify itself recorded as the source.
+    $ref = $referrer . ' ' . $shopSource;
+    if (preg_match('/instagram|facebook|fb\.com|threads\.net/', $ref)) return 'Meta Organic';
+    if (preg_match('/google\.|google$|youtube/', $ref)) return 'Google Organic';
+    if (preg_match('/bing\.|yahoo\.|duckduckgo|bing$|yahoo$/', $ref)) return 'Other Search';
+    if (preg_match('/whatsapp|wa\.me/', $ref)) return 'WhatsApp';
+    if (preg_match('/mail\.|outlook|gmail/', $ref)) return 'Email';
+    if ($referrer !== '' && !preg_match('/myshopify\.com|shop\.app|checkout/', $referrer)) return 'Referral';
+    return null;
+}
+
+/** Last non-direct click: the last visit's channel, else the first visit's, else Direct. */
+function shopifyOrderChannel(?array $lastVisit, ?array $firstVisit): string {
+    return shopifyVisitChannel($lastVisit) ?? shopifyVisitChannel($firstVisit) ?? 'Direct';
 }

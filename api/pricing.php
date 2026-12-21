@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/shopify_auth.php';
 $user   = requireAuth();
 requirePage($user, 'pricing');
 $method = $_SERVER['REQUEST_METHOD'];
@@ -129,12 +130,9 @@ if ($method === 'POST' && $action === 'sync_shopify') {
     
     $int = json_decode($brand['integrations_json'] ?? '{}', true);
     $sub = $int['shopify_subdomain'] ?? '';
-    $tok = $int['shopify_access_token'] ?? '';
-    if ($tok === str_repeat('·', 8)) {
-        $dbBrand = dbGet('SELECT integrations_json FROM brands WHERE id=?', [$brand['id']]);
-        $dbInt = json_decode($dbBrand['integrations_json'] ?? '{}', true);
-        $tok = $dbInt['shopify_access_token'] ?? '';
-    }
+    $t = shopifyAccessToken($brand['id']);
+    $tok = $t['token'] ?? '';
+    if (!empty($t['error'])) json_err('Shopify: ' . $t['error']);
     
     if (empty($sub) || empty($tok)) {
         json_err('Shopify credentials are not configured for this brand under Integrations settings.');

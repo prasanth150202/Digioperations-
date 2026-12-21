@@ -116,8 +116,9 @@ if ($method === 'POST' && $action === 'save_missing') {
     
     if (!$brandId || empty($missingData)) json_err('brand_id and missing_data array required');
     
-    $brand = dbGet('SELECT slug, id FROM brands WHERE id=?', [$brandId]);
+    $brand = dbGet('SELECT * FROM brands WHERE id=?', [$brandId]);
     if (!$brand || !canAccessBrand($user, $brand['slug'])) json_err('Access denied', 403);
+    $apiChannels = apiConnectedChannels($brand);
     
     foreach ($missingData as $entry) {
         $dateStr = $entry['date'] ?? '';
@@ -176,10 +177,12 @@ if ($method === 'POST' && $action === 'save_missing') {
             if ($cName === 'posts' && isset($cData['count'])) $postsReal = (int)$cData['count'];
         }
         
-        $chJson = json_encode($chInput);
-        
-        // Insert/Update budget day record
-        $existingDay = dbGet('SELECT id FROM budget_days WHERE month_id=? AND day_number=?', [$monthId, $dayNum]);
+        // Insert/Update budget day record. API channels keep their synced numbers.
+        $existingDay = dbGet('SELECT id, channels_json FROM budget_days WHERE month_id=? AND day_number=?', [$monthId, $dayNum]);
+        $merged = mergeTypedDayChannels($brand, is_array($chInput) ? $chInput : [], $existingDay['channels_json'] ?? null);
+        $chJson = json_encode($merged);
+        if (in_array('meta', $apiChannels, true)) { $metaSales = $merged['meta']['sales'] ?? null; $metaSpend = $merged['meta']['spend'] ?? null; }
+        if (in_array('google', $apiChannels, true)) { $googSales = $merged['google']['sales'] ?? null; $googSpend = $merged['google']['spend'] ?? null; }
         if ($existingDay) {
             dbRun('UPDATE budget_days SET meta_sales=?,meta_spend=?,google_sales=?,google_spend=?,followers_real=?,posts_real=?,channels_json=?,day_date=?,entered_by=? WHERE id=?',
                 [$metaSales, $metaSpend, $googSales, $googSpend, $followersReal, $postsReal, $chJson, $dateStr, $user['name'], $existingDay['id']]);
@@ -274,8 +277,97 @@ function aggregateStats(string $brandId, string $start, string $end): array {
 }
 
 // Channels that are not ad accounts. Shopify and the marketplace are storefront totals that already
-// include the sales Meta / Google drove; email, WhatsApp and push are owned media.
-const NON_AD_CHANNELS = ['shopify', 'marketplace', 'email_marketing', 'email', 'whatsapp', 'push', 'retention'];
+// include the sales Meta / Google drove; email, WhatsApp, SMS and push are owned media; offline
+// stores and influencer work are entered through the monthly form and shown on their own.
+const NON_AD_CHANNELS = ['shopify', 'marketplace', 'email_marketing', 'email', 'whatsapp', 'push', 'retention', 'sms', 'offline', 'influencer'];
+
+// The channels a brand's numbers come from an API for. For these the monthly deck takes the
+// synced figures and ignores anything typed in, so a mistyped number can't reach a client deck.
+// apiConnectedChannels() lives in config.php, shared with the budget grid.
+
+/** Channels of a saved report whose numbers came from the APIs and must not be typed over:
+ *  what the report recorded at creation, or, for reports made before that was recorded, the
+ *  brand's connected channels. */
+function lockedApiChannels(array $reportData, array $brand): array {
+    if (is_array($reportData['data_sources'] ?? null)) {
+        return array_keys(array_filter($reportData['data_sources'], fn($s) => $s === 'api'));
+    }
+    return apiConnectedChannels($brand);
+}
+
+// One month's synced totals for the API channels, in the shape statsFromManualChannels() reads,
+// plus Shopify's own distinct-customer count. Also says how many days of the range have synced
+// data, so a deck built before the pull finished can say so.
+function apiChannelTotals(array $brand, array $apiChannels, string $start, string $end): array {
+    $stats = aggregateStats($brand['id'], $start, $end);
+    $out = [];
+    foreach ($apiChannels as $ch) {
+        if (!isset($stats['channels'][$ch])) continue;
+        $m = $stats['channels'][$ch];
+        $out[$ch] = [
+            'spend' => $m['spend'], 'revenue' => $m['revenue'], 'conversions' => $m['conversions'],
+            'customers_acquired' => $m['customers_acquired'], 'clicks' => $m['clicks'], 'impressions' => $m['impressions'],
+        ];
+    }
+    if (isset($out['shopify'])) {
+        $creds = brandShopifyCreds($brand['id']);
+        $c = $creds ? shopifyCustomersFromQL($creds['sub'], $creds['token'], $start, $end) : null;
+        if ($c === null) {
+            $row = dbGet('SELECT COUNT(DISTINCT shopify_customer_id) c FROM shopify_customer_orders WHERE brand_id=? AND order_date BETWEEN ? AND ?', [$brand['id'], $start, $end]);
+            $c = (int)($row['c'] ?? 0);
+        }
+        $out['shopify']['customers'] = $c;
+        // New people who entered details at checkout but didn't buy (null if Shopify refused).
+        $out['shopify']['abandoned_new'] = $creds ? shopifyNewAbandoned($creds['sub'], $creds['token'], $start, $end) : null;
+    }
+    $days = (int)((strtotime($end) - strtotime($start)) / 86400) + 1;
+    return ['channels' => $out, 'days_synced' => $stats['days_count'], 'days' => $days];
+}
+
+// The numbers the team sent through the monthly form (api/manual-input.php) for a brand and
+// month, mapped onto the owned_media shape the deck reads. [] when nothing was submitted.
+function manualFormFor(string $brandId, string $month): array {
+    try {
+        $row = dbGet('SELECT data_json, submitted_name, submitted_at FROM report_manual_inputs WHERE brand_id=? AND period_month=? AND submitted_at IS NOT NULL', [$brandId, $month]);
+    } catch (Throwable $e) { return []; }
+    if (!$row) return [];
+    $d = json_decode($row['data_json'] ?? '{}', true) ?: [];
+    $n = fn($a, $k) => (float)($a[$k] ?? 0);
+    $om = [];
+    foreach (['email', 'whatsapp', 'sms', 'push'] as $k) {
+        if (!empty($d[$k]) && is_array($d[$k])) $om[$k] = array_map('floatval', array_filter($d[$k], 'is_numeric'));
+    }
+    $mps = array_values(array_filter($d['marketplaces'] ?? [], fn($m) => is_array($m) && trim((string)($m['name'] ?? '')) !== ''));
+    if ($mps) {
+        $om['marketplaces'] = array_map(fn($m) => ['name' => mb_substr(trim((string)$m['name']), 0, 40), 'orders' => $n($m, 'orders'), 'revenue' => $n($m, 'revenue'), 'spend' => $n($m, 'spend')], $mps);
+        $om['marketplace'] = ['orders' => array_sum(array_column($om['marketplaces'], 'orders')), 'revenue' => array_sum(array_column($om['marketplaces'], 'revenue')), 'spend' => array_sum(array_column($om['marketplaces'], 'spend'))];
+    }
+    foreach (['offline', 'influencer'] as $k) {
+        if (!empty($d[$k]) && is_array($d[$k])) $om[$k] = array_map('floatval', array_filter($d[$k], 'is_numeric'));
+    }
+    $om['work_notes'] = array_values(array_filter(array_map(fn($s) => mb_substr(trim((string)$s), 0, 200), (array)($d['work_notes'] ?? [])), fn($s) => $s !== ''));
+    $om['next_month_focus'] = mb_substr(trim((string)($d['next_month_focus'] ?? '')), 0, 600);
+    $om['_submitted'] = ['by' => $row['submitted_name'], 'at' => $row['submitted_at']];
+    return $om;
+}
+
+// owned_media from the form → channel rows, so they show in the channel table and their own slide.
+function ownedMediaChannels(array $om): array {
+    $ch = [];
+    $row = fn($a, $orders = 'orders') => ['spend' => (float)($a['spend'] ?? 0), 'revenue' => (float)($a['revenue'] ?? 0), 'conversions' => (int)($a[$orders] ?? 0)];
+    if (!empty($om['email'])) $ch['email_marketing'] = $row($om['email']) + ['sessions' => (int)($om['email']['sent'] ?? 0)];
+    if (!empty($om['whatsapp'])) $ch['whatsapp'] = $row($om['whatsapp']) + ['sessions' => (int)($om['whatsapp']['sent'] ?? 0)];
+    if (!empty($om['sms'])) $ch['sms'] = $row($om['sms']) + ['sessions' => (int)($om['sms']['sent'] ?? 0)];
+    if (!empty($om['marketplace'])) $ch['marketplace'] = $row($om['marketplace']);
+    if (!empty($om['offline'])) $ch['offline'] = $row($om['offline']);
+    if (!empty($om['influencer'])) $ch['influencer'] = $row($om['influencer']);
+    foreach ($ch as $k => $m) {
+        if ($m['spend'] == 0 && $m['revenue'] == 0 && $m['conversions'] == 0 && empty($m['sessions'])) { unset($ch[$k]); continue; }
+        $ch[$k]['roas'] = $m['spend'] > 0 ? round($m['revenue'] / $m['spend'], 2) : 0.0;
+        $ch[$k]['cpa'] = $m['conversions'] > 0 ? round($m['spend'] / $m['conversions'], 2) : 0.0;
+    }
+    return $ch;
+}
 
 // The report headline (Spend, Revenue, Orders, ROAS, CPA, AOV): the ad accounts added together —
 // Meta + Google, or Meta alone when Google Ads isn't connected (it then has no rows), plus any
@@ -513,14 +605,18 @@ function monthlyNarrative(string $brandName, string $startDate, string $endDate,
     $pctChange = fn($curr, $prev) => $prev > 0 ? round((($curr - $prev) / $prev) * 100, 1) : null;
 
     try {
-        $systemMsg = "You are a performance marketing analyst writing an agency monthly client report. Analyze the supplied data and produce grounded, specific narratives — reference the actual numbers given, never invent figures not present in the input. Write in plain, professional business English: no emojis, no symbols used as decoration, no exclamation marks, no hype. Lead with the combined results (store sales, total ad spend, blended ROAS) rather than any single platform. Respond ONLY with a raw JSON object matching this exact schema (no markdown fences, no surrounding text): "
+        $systemMsg = "You are the senior performance marketing lead at Digifyce, writing the monthly report your agency sends a client brand. Analyze the supplied data and produce grounded, specific narratives — reference the actual numbers given, never invent figures, events or work not present in the input. Write in plain, professional business English: no emojis, no symbols used as decoration, no exclamation marks, no hype. Lead with the combined results (store sales, total ad spend, blended ROAS) rather than any single platform.\n\n"
+            . "Tone: progressive and constructive, the voice of a partner who owns the results. Open with what moved forward this month (there is almost always something: a channel, a product, efficiency, new customers, groundwork laid). State any decline plainly and only once, with the most likely reason the data supports, and pair it in the same sentence or the next with the action already taken or planned. Prefer neutral words such as 'below last month', 'softer', 'an area we are working on' over 'poor', 'disappointing', 'failed' or 'worst'. Do not hide or minimise a decline, do not call a decline growth, and do not overpraise: one honest, forward-looking framing is enough. The client should finish reading with a clear sense of momentum and of the work the team put in.\n\n"
+            . "Numbers: write rupees in Indian grouping exactly as given (₹18,40,000, never ₹1,840,000). When store sales fell, the executive summary states the percentage fall once, in neutral words, next to the action taken. An initiative's result must be a figure that belongs to that piece of work (its channel, its orders, its ads); never credit one initiative with the whole store's growth, and write 'alongside' rather than 'drove' when the link is not measured.\n\n"
+            . "Effort: when a work log (changes made in the ad accounts) or team notes are given, use them. The initiatives must be drawn only from that logged work and those notes, naming real counts (for example campaigns launched, creatives tested, budget changes). If neither is given, return an empty initiatives array and an empty strategy_deep_dive object rather than inventing activity.\n\n"
+            . "Respond ONLY with a raw JSON object matching this exact schema (no markdown fences, no surrounding text): "
             . '{"executive_summary": "2-3 sentence paragraph summarizing the month, referencing the real store sales, total ad spend and blended ROAS figures", '
             . '"mom_reasons": {"store_sales": "one sentence on why total store sales changed", "orders": "...", "customers": "...", "aov": "...", "ad_spend": "...", "blended_roas": "...", "cost_per_order": "..."}, '
             . '"product_drivers": {"<exact product name as given>": "one sentence on why this product performed well", "...": "..."}, '
             . '"funnel_diagnostics": "1-2 sentences on funnel drop-off causes, or note that funnel event tracking is not connected if no funnel data was given", '
             . '"inferences": [{"title": "short bolded-style claim", "detail": "one sentence explanation"}, ... exactly 4 items], '
             . '"recommendations": [{"title": "short action title", "detail": "one sentence with a quantified target for next month"}, ... exactly 4 items], '
-            . '"initiatives": [{"name": "initiative name", "goal": "one sentence", "execution": "one sentence", "result": "one sentence with a real number from the data"}, ... exactly 3 items, inferred from the highlights/metrics — label them as agency activity consistent with the data, not fabricated events], '
+            . '"initiatives": [{"name": "initiative name", "goal": "one sentence", "execution": "one sentence naming the logged work (counts from the work log or the team notes)", "result": "one sentence with a real number from the data"}, ... up to 3 items, only from the work log and team notes; [] when neither is given], '
             . '"strategy_deep_dive": {"initiative_name": "same as one of the 3 initiatives above", "hypothesis": "one sentence", "creative_deployment": "one sentence", "broadcast_execution": "one sentence", "outcome": "one sentence with a real number"}, '
             . '"highlights": "HTML bullet points (<br> separated) of what went well", "blockers": "HTML bullet points of concerns", "next_steps": "HTML bullet points of next actions"}';
 
@@ -533,7 +629,7 @@ function monthlyNarrative(string $brandName, string $startDate, string $endDate,
             $mom = ($c !== null && $p !== null) ? $pctChange($c, $p) : null;
             return "- {$label}: " . ($c === null ? 'n/a' : $fmt($c)) . " (last month " . ($p === null ? 'n/a' : $fmt($p)) . ", MoM " . ($mom === null ? 'n/a' : $mom . '%') . ")\n";
         };
-        $inr = fn($v) => '₹' . number_format($v);
+        $inr = fn($v) => '₹' . inrGroup((float)$v);
         $times = fn($v) => round($v, 2) . 'x';
         $userMsg .= $line('Total store sales (Shopify)', 'store_sales', $inr)
             . $line('Orders', 'orders', 'number_format')
@@ -584,9 +680,35 @@ function monthlyNarrative(string $brandName, string $startDate, string $endDate,
 
         if (!empty($reportData['owned_media'])) {
             $om = $reportData['owned_media'];
-            if (!empty($om['email'])) $userMsg .= "Email: Revenue ₹" . number_format($om['email']['revenue'] ?? 0) . ", Open Rate " . ($om['email']['open_rate'] ?? 0) . "%\n";
-            if (!empty($om['whatsapp'])) $userMsg .= "WhatsApp: Revenue ₹" . number_format($om['whatsapp']['revenue'] ?? 0) . ", Orders " . ($om['whatsapp']['orders'] ?? 0) . "\n";
-            if (!empty($om['push'])) $userMsg .= "Push Notifications: Revenue ₹" . number_format($om['push']['revenue'] ?? 0) . ", Open Rate " . ($om['push']['open_rate'] ?? 0) . "%\n";
+            $userMsg .= "Owned and other channels (entered by the team through the monthly form):\n";
+            if (!empty($om['email'])) $userMsg .= "- Email: Revenue ₹" . inrGroup((float)$om['email']['revenue'] ?? 0) . ", Orders " . ($om['email']['orders'] ?? 0) . ", Open Rate " . ($om['email']['open_rate'] ?? 0) . "%\n";
+            if (!empty($om['whatsapp'])) $userMsg .= "- WhatsApp: Revenue ₹" . inrGroup((float)$om['whatsapp']['revenue'] ?? 0) . ", Orders " . ($om['whatsapp']['orders'] ?? 0) . "\n";
+            if (!empty($om['sms'])) $userMsg .= "- SMS: Revenue ₹" . inrGroup((float)$om['sms']['revenue'] ?? 0) . ", Orders " . ($om['sms']['orders'] ?? 0) . "\n";
+            if (!empty($om['push'])) $userMsg .= "- Push Notifications: Revenue ₹" . inrGroup((float)$om['push']['revenue'] ?? 0) . ", Open Rate " . ($om['push']['open_rate'] ?? 0) . "%\n";
+            foreach ($om['marketplaces'] ?? [] as $mp) $userMsg .= "- Marketplace {$mp['name']}: Revenue ₹" . inrGroup((float)$mp['revenue']) . ", Orders " . (int)$mp['orders'] . ", Ad spend ₹" . inrGroup((float)$mp['spend']) . "\n";
+            if (!empty($om['offline'])) $userMsg .= "- Offline stores: Revenue ₹" . inrGroup((float)$om['offline']['revenue'] ?? 0) . ", Orders " . ($om['offline']['orders'] ?? 0) . "\n";
+            if (!empty($om['influencer'])) $userMsg .= "- Influencer marketing: " . (int)($om['influencer']['creators'] ?? 0) . " creators, " . (int)($om['influencer']['posts'] ?? 0) . " posts, reach " . number_format($om['influencer']['reach'] ?? 0) . ", spend ₹" . inrGroup((float)$om['influencer']['spend'] ?? 0) . "\n";
+            if (!empty($om['work_notes'])) $userMsg .= "Team notes on work done this month:\n- " . implode("\n- ", $om['work_notes']) . "\n";
+            if (!empty($om['next_month_focus'])) $userMsg .= "Team's plan for next month: {$om['next_month_focus']}\n";
+            $userMsg .= "\n";
+        }
+
+        $wl = $reportData['work_log'] ?? [];
+        $wlLine = function ($name, $w) {
+            if (!$w || empty($w['total'])) return '';
+            $parts = [];
+            $labels = ['campaigns_launched' => 'campaigns launched', 'ad_sets_launched' => 'ad sets launched', 'ad_groups_launched' => 'ad groups launched', 'ads_launched' => 'new ads launched',
+                'keywords_added' => 'keywords added', 'creative_updates' => 'creative updates', 'budget_changes' => 'budget changes', 'bid_changes' => 'bid and optimisation changes',
+                'targeting_changes' => 'targeting and audience changes', 'status_changes' => 'ads paused or reactivated'];
+            foreach ($labels as $k => $l) if (!empty($w[$k])) $parts[] = "{$w[$k]} {$l}";
+            return "- {$name}: {$w['total']} changes in total (" . implode(', ', $parts) . ")" . (!empty($w['partial']) ? " — counted from {$w['counted_from']}, Google keeps 30 days of history" : '') . "\n";
+        };
+        $wlText = $wlLine('Meta Ads', $wl['meta'] ?? null) . $wlLine('Google Ads', $wl['google'] ?? null);
+        if ($wlText !== '') $userMsg .= "Work log (changes the team made in the ad accounts this month):\n{$wlText}\n";
+
+        if (!empty($reportData['shopify_campaigns'])) {
+            $userMsg .= "Shopify order attribution (last non-direct click, one channel per order):\n";
+            foreach ($reportData['shopify_campaigns'] as $r) $userMsg .= "- {$r['channel']}: {$r['orders']} orders, ₹" . inrGroup((float)$r['revenue']) . "\n";
             $userMsg .= "\n";
         }
 
@@ -599,7 +721,7 @@ function monthlyNarrative(string $brandName, string $startDate, string $endDate,
         }
     } catch (Throwable $e) {
         $aiError = $e->getMessage();
-        $aiHighlights['highlights'] = "• Store sales were ₹" . number_format($summary['store_sales']) . " from " . number_format($summary['orders']) . " orders.<br>• Ad spend was ₹" . number_format($summary['ad_spend']) . ".";
+        $aiHighlights['highlights'] = "• Store sales were ₹" . inrGroup((float)$summary['store_sales']) . " from " . number_format($summary['orders']) . " orders.<br>• Ad spend was ₹" . inrGroup((float)$summary['ad_spend']) . ".";
         $aiHighlights['blockers'] = "• The written analysis could not be generated for this report (" . htmlspecialchars($aiError) . ").";
         $aiHighlights['next_steps'] = "• Generate the report again to add the written analysis.";
         // Left blank on purpose: the deck writes its own one-line summary from the numbers and
@@ -825,79 +947,53 @@ if ($method === 'POST' && $action === 'create') {
         $prevStats = aggregateStats($brandId, $prevStartDateStr, $prevEndDateStr);
     }
 
-    // If monthly report, parse manual Owned Media inputs
-    if ($reportType === 'monthly') {
-        $ownedMedia = bodyGet('owned_media', []);
-        
-        // Sum up manual spends, revenues, conversions
-        $manualSpend = 0;
-        $manualRevenue = 0;
-        $manualConversions = 0;
-        
-        // Process Email Marketing
-        if (!empty($ownedMedia['email'])) {
-            $e = $ownedMedia['email'];
-            $manualSpend += (float)($e['spend'] ?? 0);
-            $manualRevenue += (float)($e['revenue'] ?? 0);
-            $manualConversions += (int)($e['orders'] ?? 0);
-            $currentStats['channels']['email_marketing'] = [
-                'spend' => (float)($e['spend'] ?? 0),
-                'revenue' => (float)($e['revenue'] ?? 0),
-                'conversions' => (int)($e['orders'] ?? 0),
-                'sessions' => (int)($e['sent'] ?? 0),
-                'open_rate' => (float)($e['open_rate'] ?? 0),
-                'click_rate' => (float)($e['click_rate'] ?? 0),
-                'roas' => (float)($e['spend'] > 0 ? $e['revenue'] / $e['spend'] : 0.0),
-                'cpa' => (float)($e['orders'] > 0 ? $e['spend'] / $e['orders'] : 0.0)
-            ];
-        }
-        
-        // Process WhatsApp
-        if (!empty($ownedMedia['whatsapp'])) {
-            $w = $ownedMedia['whatsapp'];
-            $manualSpend += (float)($w['spend'] ?? 0);
-            $manualRevenue += (float)($w['revenue'] ?? 0);
-            $manualConversions += (int)($w['orders'] ?? 0);
-            $currentStats['channels']['whatsapp'] = [
-                'spend' => (float)($w['spend'] ?? 0),
-                'revenue' => (float)($w['revenue'] ?? 0),
-                'conversions' => (int)($w['orders'] ?? 0),
-                'sessions' => (int)($w['sent'] ?? 0),
-                'roas' => (float)($w['spend'] > 0 ? $w['revenue'] / $w['spend'] : 0.0),
-                'cpa' => (float)($w['orders'] > 0 ? $w['spend'] / $w['orders'] : 0.0)
-            ];
-        }
-        
-        // Process Marketplace
-        if (!empty($ownedMedia['marketplace'])) {
-            $m = $ownedMedia['marketplace'];
-            $manualSpend += (float)($m['spend'] ?? 0);
-            $manualRevenue += (float)($m['revenue'] ?? 0);
-            $manualConversions += (int)($m['orders'] ?? 0);
-            $currentStats['channels']['marketplace'] = [
-                'spend' => (float)($m['spend'] ?? 0),
-                'revenue' => (float)($m['revenue'] ?? 0),
-                'conversions' => (int)($m['orders'] ?? 0),
-                'roas' => (float)($m['spend'] > 0 ? $m['revenue'] / $m['spend'] : 0.0),
-                'cpa' => (float)($m['orders'] > 0 ? $m['spend'] / $m['orders'] : 0.0)
-            ];
-        }
-        
-        // Note: Push Notifications are intentionally NOT added to $currentStats['channels']
-        // (the Attribution Map) or blended into totals — push revenue drives customers back to
-        // the Shopify storefront already counted above, it isn't a distinct paid channel with its
-        // own spend, so it would double-count. It's still available via report_data.owned_media.push
-        // (passed straight through above) for the standalone Retention & Broadcast slide.
+    // Monthly deck: the API channels come from the synced data, never from what was typed in the
+    // builder; everything else (an extra ad channel, a custom website's sales) can still be
+    // entered there; email / WhatsApp / SMS / push / marketplaces / offline / influencer come from
+    // the monthly form the team fills in (api/manual-input.php).
+    $dataSources = [];
+    $syncGaps = [];
+    $ownedMedia = [];
+    $prevOwnedMedia = [];
+    // Weekly reports follow the same rule as the monthly deck: a connected channel's numbers are the
+    // synced ones, whatever was typed in the builder.
+    $isMonthly = $reportType === 'monthly';
+    $apiChannels = in_array($reportType, ['weekly', 'monthly'], true) ? apiConnectedChannels($brand) : [];
+    if ($isMonthly || $apiChannels) {
+        $apiCur = apiChannelTotals($brand, $apiChannels, $startDate, $endDate);
+        $apiPrev = apiChannelTotals($brand, $apiChannels, $prevStartDateStr, $prevEndDateStr);
+        $unit = $isMonthly ? 'month' : 'week';
+        if ($apiChannels && $apiCur['days_synced'] < $apiCur['days']) $syncGaps[] = "this {$unit} has synced data for {$apiCur['days_synced']} of {$apiCur['days']} days";
+        if ($apiChannels && $apiPrev['days_synced'] < $apiPrev['days']) $syncGaps[] = "last {$unit} has synced data for {$apiPrev['days_synced']} of {$apiPrev['days']} days";
 
-        // Blend totals
-        $currentStats['totals']['spend'] += $manualSpend;
-        $currentStats['totals']['revenue'] += $manualRevenue;
-        $currentStats['totals']['conversions'] += $manualConversions;
-        
-        // Recompute derived totals
-        $currentStats['totals']['roas'] = $currentStats['totals']['spend'] > 0 ? round($currentStats['totals']['revenue'] / $currentStats['totals']['spend'], 2) : 0.0;
-        $currentStats['totals']['cpa'] = $currentStats['totals']['conversions'] > 0 ? round($currentStats['totals']['spend'] / $currentStats['totals']['conversions'], 2) : 0.0;
-        $currentStats['totals']['aov'] = $currentStats['totals']['conversions'] > 0 ? round($currentStats['totals']['revenue'] / $currentStats['totals']['conversions'], 2) : 0.0;
+        $curIn = $useManualWeekly ? ($manualWeekly['current'] ?? []) : ($currentStats['channels'] ?? []);
+        $prevIn = $useManualWeekly ? ($manualWeekly['previous'] ?? []) : ($prevStats['channels'] ?? []);
+        $clean = function ($side) use ($apiChannels, $isMonthly) {
+            $side = array_change_key_case(is_array($side) ? $side : [], CASE_LOWER);
+            foreach ($apiChannels as $ch) unset($side[$ch]);
+            // Monthly: owned channels belong to the form now; ignore any typed into the grid.
+            if ($isMonthly) foreach (['email_marketing', 'email', 'whatsapp', 'sms', 'push', 'marketplace', 'offline', 'influencer'] as $ch) unset($side[$ch]);
+            return $side;
+        };
+        $curIn = $clean($curIn);
+        $prevIn = $clean($prevIn);
+        $currentStats = statsFromManualChannels($apiCur['channels'] + $curIn);
+        $prevStats = statsFromManualChannels($apiPrev['channels'] + $prevIn);
+        foreach ($apiChannels as $ch) $dataSources[$ch] = 'api';
+        foreach (array_keys($curIn) as $ch) $dataSources[$ch] = 'entered';
+    }
+    if ($isMonthly) {
+
+        $monthKey = substr($startDate, 0, 7);
+        $ownedMedia = manualFormFor($brandId, $monthKey);
+        $prevOwnedMedia = manualFormFor($brandId, substr($prevStartDateStr, 0, 7));
+        // Older builders still send owned_media; used only when no form was submitted.
+        if (!$ownedMedia) {
+            $ownedMedia = bodyGet('owned_media', []) ?: [];
+            if ($ownedMedia) $ownedMedia['_submitted'] = ['by' => 'builder', 'at' => date('Y-m-d H:i:s')];
+        }
+        foreach (ownedMediaChannels($ownedMedia) as $ch => $m) { $currentStats['channels'][$ch] = $m; $dataSources[$ch] = 'form'; }
+        foreach (ownedMediaChannels($prevOwnedMedia) as $ch => $m) $prevStats['channels'][$ch] = $m;
     }
     
     // Calculate WoW Percentage Changes — null when no prior data exists
@@ -979,14 +1075,23 @@ if ($method === 'POST' && $action === 'create') {
         ];
     }
 
+    // Which channels came from the APIs: the edit screens use this to keep them read-only.
+    if ($dataSources) $reportData['data_sources'] = $dataSources;
+    if ($syncGaps) $reportData['sync_gaps'] = $syncGaps;
+
     if ($reportType === 'monthly') {
         $summary = summaryFromStats($currentStats);
         $prevSummary = summaryFromStats($prevStats);
         $reportData['summary'] = $summary;
         $reportData['prev_period']['summary'] = $prevSummary;
-        $reportData['owned_media'] = bodyGet('owned_media', []);
+        $reportData['owned_media'] = $ownedMedia;
+        $reportData['prev_period']['owned_media'] = $prevOwnedMedia;
+        $reportData['data_sources'] = $dataSources;
+        $reportData['sync_gaps'] = $syncGaps;
         $apiSyncData = bodyGet('api_sync_data', []);
-        
+        $reportData['shopify_attribution'] = $apiSyncData['shopify_attribution'] ?? null;
+        $reportData['work_log'] = $apiSyncData['work_log'] ?? ['meta' => null, 'google' => null];
+
         $reportData['meta_campaigns'] = $apiSyncData['meta_campaigns'] ?? [];
         $reportData['meta_creatives'] = $apiSyncData['meta_creatives'] ?? [];
         $reportData['meta_ad_audit'] = $apiSyncData['meta_ad_audit'] ?? [];
@@ -1106,7 +1211,7 @@ if ($method === 'POST' && $action === 'create') {
     
     auditLog($user['id'], $user['name'], 'REPORT_GENERATE', "{$brand['name']} - {$startDate} to {$endDate}");
     
-    json_out(['ok' => true, 'report_id' => $reportId, 'ai_error' => $aiError]);
+    json_out(['ok' => true, 'report_id' => $reportId, 'ai_error' => $aiError, 'sync_gaps' => $syncGaps, 'manual_form' => $reportType === 'monthly' ? ($ownedMedia['_submitted'] ?? null) : null]);
 }
 
 // GET view report details
@@ -1142,16 +1247,39 @@ if ($method === 'POST' && $action === 'update_data') {
 
     $reportData = json_decode($report['report_data'] ?? '{}', true);
 
-    // Update channels and totals in the report JSON
-    if (!empty($channelsInput)) $reportData['channels'] = $channelsInput;
-    $reportData['totals'] = $totalsInput;
-    $reportData['headline'] = $totalsInput; // the edited headline is what the KPI tiles render from
+    // Channels pulled from the APIs keep their saved numbers whatever was typed; the totals and
+    // headline are then recomputed from the channels rather than taken as typed.
+    $brandRow = dbGet('SELECT * FROM brands WHERE id=?', [$report['brand_id']]) ?: [];
+    $locked = lockedApiChannels($reportData, $brandRow);
+    $comparisonsInput = bodyGet('comparisons', []);
+    if (!is_array($comparisonsInput)) $comparisonsInput = [];
+    if ($locked) {
+        $stored = array_change_key_case($reportData['channels'] ?? [], CASE_LOWER);
+        $channelsInput = array_change_key_case($channelsInput, CASE_LOWER);
+        if (empty($channelsInput)) $channelsInput = $stored;
+        foreach ($locked as $ch) {
+            if (isset($stored[$ch])) $channelsInput[$ch] = $stored[$ch]; else unset($channelsInput[$ch]);
+        }
+        $p = refreshPeriodNumbers(['channels' => $channelsInput]);
+        $channelsInput = $p['channels'];
+        $reportData['channels'] = $p['channels'];
+        $reportData['totals'] = $p['totals'];
+        $reportData['headline'] = $p['headline'];
+        $reportData['gross_revenue'] = $p['gross_revenue'];
+        $reportData['gross_roas'] = $p['gross_roas'];
+        if (isset($reportData['summary'])) $reportData['summary'] = $p['summary'];
+        $totalsInput = $p['headline'];
+        $comparisonsInput = []; // the % changes follow from API numbers, so they are always calculated
+    } else {
+        // Update channels and totals in the report JSON
+        if (!empty($channelsInput)) $reportData['channels'] = $channelsInput;
+        $reportData['totals'] = $totalsInput;
+        $reportData['headline'] = $totalsInput; // the edited headline is what the KPI tiles render from
+    }
 
     // WoW / MoM comparisons: honour any value the editor typed in by hand, and auto-calculate the
     // rest from the new totals vs the previous period's headline. $comparisonsInput values are
     // percentages already (e.g. -41.5); an explicit null/'' means "auto".
-    $comparisonsInput = bodyGet('comparisons', []);
-    if (!is_array($comparisonsInput)) $comparisonsInput = [];
     $prevTotals = $reportData['prev_period']['headline'] ?? $reportData['prev_period']['totals'] ?? [];
 
     $pctChange = function($curr, $prev) {
@@ -1230,10 +1358,20 @@ if ($method === 'POST' && $action === 'save_deck') {
     if ($report['report_type'] !== 'monthly') json_err('Only monthly reports are edited here');
 
     $d = json_decode($report['report_data'] ?? '{}', true) ?: [];
-    $d['channels'] = mergeNumbers($d['channels'] ?? [], $in['channels'] ?? []);
+    // Decks built from the APIs (they record data_sources) keep every API figure as pulled: only
+    // channels typed in by hand and the form's owned-media numbers can be changed here.
+    $sources = $d['data_sources'] ?? null;
+    $inCh = is_array($in['channels'] ?? null) ? $in['channels'] : [];
+    $inPrev = is_array($in['prev_channels'] ?? null) ? $in['prev_channels'] : [];
+    // Decks made before sources were recorded lock the brand's connected channels.
+    $apiLocked = lockedApiChannels($d, dbGet('SELECT * FROM brands WHERE id=?', [$report['brand_id']]) ?: []);
+    foreach ($apiLocked as $ch) unset($inCh[$ch], $inPrev[$ch]);
+    $d['channels'] = mergeNumbers($d['channels'] ?? [], $inCh);
     $d['prev_period'] = $d['prev_period'] ?? [];
-    $d['prev_period']['channels'] = mergeNumbers($d['prev_period']['channels'] ?? [], $in['prev_channels'] ?? []);
-    foreach (['ga4_funnel', 'meta_campaigns', 'google_campaigns', 'ga4_channels', 'owned_media'] as $k) {
+    $d['prev_period']['channels'] = mergeNumbers($d['prev_period']['channels'] ?? [], $inPrev);
+    // Campaign, GA4 and funnel tables are API data too: only the form's owned-media numbers stay editable.
+    $editable = ['owned_media'];
+    foreach ($editable as $k) {
         if (isset($d[$k])) $d[$k] = mergeNumbers($d[$k], $in[$k] ?? []);
     }
 

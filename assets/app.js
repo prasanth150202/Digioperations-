@@ -4054,6 +4054,17 @@ function bgtClickDay(dayNum) {
   `;
 
   document.getElementById('bgt-day-modal-fields').innerHTML = fields;
+  // Shopify / Meta / Google are filled by the sync and can't be typed over here.
+  brandApiChannels(fullBrand(bgtState.currentBrand)).forEach(ch => {
+    const first = document.getElementById(`bgtd-${ch}-sales`) || document.getElementById(`bgtd-${ch}-spend`);
+    if (!first) return;
+    const card = first.closest('div[style*="border-radius:12px"]');
+    if (!card) return;
+    makeApiReadOnly(card, card.firstElementChild);
+    if (!card.querySelector('.api-lock-note')) {
+      card.insertAdjacentHTML('beforeend', '<div class="api-lock-note" style="font-size:10.5px;color:var(--mid);margin-top:6px">Filled automatically by the sync. To correct it, run a sync for this day.</div>');
+    }
+  });
   
   // Trigger initial diagnostics for entered data
   for (const [ch, name] of Object.entries(activeChannels)) {
@@ -5310,6 +5321,7 @@ function renderWeeklyManualBuilder(prefill, prefix = 'wk') {
     });
     sides[side].innerHTML = names.map(n => weeklyManualRowHtml(side, n, pf ? pf[n] : null)).join('');
   });
+  lockBuilderApiRows(prefix);
 }
 
 function addWeeklyManualChannel(side, prefix = 'wk') {
@@ -5320,6 +5332,7 @@ function addWeeklyManualChannel(side, prefix = 'wk') {
   const chName = raw.trim().toLowerCase();
   if (!chName) return;
   if (!manualGridAllows(prefix, chName)) return alert('Enter that channel in the Owned Media section below.');
+  if (brandApiChannels(fullBrand(activeBrand)).includes(chName)) return alert('That channel is pulled from its API, so it can\'t be typed in.');
   const container = document.getElementById(side === 'previous' ? `${prefix}-previous-channels` : `${prefix}-current-channels`);
   if (container.querySelector(`.wk-manual-row[data-channel="${chName}"]`)) return alert('That channel is already listed.');
   container.insertAdjacentHTML('beforeend', weeklyManualRowHtml(side === 'previous' ? 'previous' : 'current', chName, null));
@@ -5400,6 +5413,7 @@ function applyWeeklyPulled(side, channels, prefix = 'wk') {
     });
     if (m.customers_acquired != null) row.dataset.newCust = parseInt(m.customers_acquired) || 0;
   });
+  lockBuilderApiRows(prefix);
 }
 
 let _weeklyPullSeq = 0;
@@ -6007,6 +6021,23 @@ async function openEditReportDataModal() {
       }
     });
     
+    // API channels keep their pulled numbers; the headline then follows from the channels.
+    const src = data.data_sources;
+    const lockedCh = src && typeof src === 'object'
+      ? Object.keys(src).filter(k => src[k] === 'api')
+      : brandApiChannels(fullBrand(activeBrand));
+    container.querySelectorAll('.edit-channel-card').forEach(card => {
+      if (lockedCh.includes(String(card.dataset.editChannel).toLowerCase())) makeApiReadOnly(card, card.querySelector('span'));
+    });
+    const hlGrid = document.getElementById('edit-report-headline-grid');
+    if (lockedCh.length && hlGrid) {
+      hlGrid.querySelectorAll('input').forEach(i => { i.readOnly = true; i.style.background = '#eef2f7'; i.placeholder = 'auto'; });
+      if (!document.getElementById('edit-hl-lock-note')) {
+        hlGrid.insertAdjacentHTML('afterend', '<div id="edit-hl-lock-note" style="font-size:11px;color:var(--mid);margin:-2px 0 10px">The headline and % changes are calculated from the channels, since ' + lockedCh.map(c => c[0].toUpperCase() + c.slice(1)).join(', ') + ' come from the APIs.</div>');
+      }
+    } else {
+      const n = document.getElementById('edit-hl-lock-note'); if (n) n.remove();
+    }
     openMo('mo-edit-report-data');
   } catch (e) {
     alert("Failed to load report data: " + e.message);
@@ -7394,6 +7425,26 @@ async function editBrandIntegrations(slug) {
   document.getElementById('int-shopify-enabled').checked = !!int.shopify_enabled;
   document.getElementById('int-shopify-subdomain').value = int.shopify_subdomain || '';
   document.getElementById('int-shopify-token').value = int.shopify_access_token ? '••••••••••••••••' : '';
+  document.getElementById('int-shopify-client-id').value = int.shopify_client_id || '';
+  document.getElementById('int-shopify-client-secret').value = int.shopify_client_secret ? '••••••••••••••••' : '';
+  // Brands already connected with an access token stay on it; everyone else starts on client ID + secret.
+  document.getElementById('int-shopify-auth-mode').value = int.shopify_auth_mode
+    || (int.shopify_client_id ? 'client_credentials' : (int.shopify_access_token ? 'token' : 'client_credentials'));
+  const tokState = document.getElementById('int-shopify-token-state');
+  // A new token is requested from Shopify every time it is needed; this shows how the last request went.
+  const when = (iso) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const tokErr = typeof int.shopify_token_error === 'string' ? int.shopify_token_error : (int.shopify_token_error && int.shopify_token_error.message) || '';
+  if (tokErr) {
+    tokState.textContent = 'Last token request failed' + (int.shopify_token_error_at ? ' (' + when(int.shopify_token_error_at) + ')' : '') + ': ' + tokErr;
+    tokState.style.color = 'var(--red, #c2410c)';
+  } else if (int.shopify_token_fetched_at) {
+    tokState.textContent = 'Last token fetched ' + when(int.shopify_token_fetched_at) + '. A new token is requested from Shopify every time we pull data.';
+    tokState.style.color = 'var(--mid)';
+  } else {
+    tokState.textContent = 'A new token is requested from Shopify every time we pull data. Nothing to store or renew.';
+    tokState.style.color = 'var(--mid)';
+  }
+  toggleShopifyAuthMode();
   
   document.getElementById('int-meta-accounts').value = int.meta_ad_account_ids || '';
   document.getElementById('int-meta-token').value = int.meta_access_token ? '••••••••••••••••' : '';
@@ -7412,6 +7463,12 @@ async function editBrandIntegrations(slug) {
   setIntegrationTab('shopify');
   _editBrandDirty = false; // programmatic field resets above don't count as user edits
   openMo('mo-edit-brand');
+}
+
+function toggleShopifyAuthMode() {
+  const cc = document.getElementById('int-shopify-auth-mode').value === 'client_credentials';
+  document.getElementById('shopify-auth-cc').style.display = cc ? 'block' : 'none';
+  document.getElementById('shopify-auth-token').style.display = cc ? 'none' : 'block';
 }
 
 function setIntegrationTab(tab) {
@@ -7436,12 +7493,15 @@ async function submitEditBrand() {
   };
   
   const shopifyToken = readToken('int-shopify-token');
+  const shopifySecret = readToken('int-shopify-client-secret');
   const metaToken = readToken('int-meta-token');
   
   const intPayload = {
     website_source: document.getElementById('int-website-source').value === 'custom' ? 'custom' : 'shopify',
     shopify_enabled: document.getElementById('int-shopify-enabled').checked,
     shopify_subdomain: document.getElementById('int-shopify-subdomain').value.trim(),
+    shopify_auth_mode: document.getElementById('int-shopify-auth-mode').value,
+    shopify_client_id: document.getElementById('int-shopify-client-id').value.trim(),
     
     meta_ad_account_ids: document.getElementById('int-meta-accounts').value.trim(),
     
@@ -7452,6 +7512,7 @@ async function submitEditBrand() {
     ga4_property_id: document.getElementById('int-ga4-property-id').value.trim(),
     gsc_site_url: document.getElementById('int-gsc-site-url').value.trim()
   };
+  if (shopifySecret !== null) intPayload.shopify_client_secret = shopifySecret;
   
   // Only include tokens if they were actually changed (not masked placeholder)
   if (shopifyToken !== null) intPayload.shopify_access_token = shopifyToken;
@@ -7489,6 +7550,9 @@ async function testActiveBrandConnections() {
     shopify_subdomain: document.getElementById('int-shopify-subdomain').value.trim(),
     // Tokens: if masked (starts with •), send empty string so PHP falls back to DB
     shopify_access_token: (() => { const v = document.getElementById('int-shopify-token').value.trim(); return v.startsWith('\u2022') ? '' : v; })(),
+    shopify_auth_mode: document.getElementById('int-shopify-auth-mode').value,
+    shopify_client_id: document.getElementById('int-shopify-client-id').value.trim(),
+    shopify_client_secret: (() => { const v = document.getElementById('int-shopify-client-secret').value.trim(); return v.startsWith('\u2022') ? '' : v; })(),
     
     meta_ad_account_ids: document.getElementById('int-meta-accounts').value.trim(),
     meta_access_token: (() => { const v = document.getElementById('int-meta-token').value.trim(); return v.startsWith('\u2022') ? '' : v; })(),
@@ -7644,27 +7708,6 @@ function openCreateMonthlyReport() {
   document.getElementById('monthly-rep-start-date').value = '';
   document.getElementById('monthly-rep-end-date').value = '';
   
-  document.getElementById('manual-email-spend').value = 0;
-  document.getElementById('manual-email-revenue').value = 0;
-  document.getElementById('manual-email-orders').value = 0;
-  document.getElementById('manual-email-sent').value = 0;
-  document.getElementById('manual-email-open').value = 0;
-  document.getElementById('manual-email-click').value = 0;
-  
-  document.getElementById('manual-wa-spend').value = 0;
-  document.getElementById('manual-wa-revenue').value = 0;
-  document.getElementById('manual-wa-orders').value = 0;
-  document.getElementById('manual-wa-sent').value = 0;
-  
-  document.getElementById('manual-mp-spend').value = 0;
-  document.getElementById('manual-mp-revenue').value = 0;
-  document.getElementById('manual-mp-orders').value = 0;
-
-  document.getElementById('manual-push-sent').value = 0;
-  document.getElementById('manual-push-revenue').value = 0;
-  document.getElementById('manual-push-open').value = 0;
-  document.getElementById('manual-push-click').value = 0;
-
   syncedMonthlyData = null;
   _monthlyDeckSync = null;
   _monthlyPullSeq++;   // drop any pull still running for a previous brand
@@ -7698,7 +7741,7 @@ function handleMonthlyBrandSelect(id) {
   renderWeeklyManualBuilder(null, 'mo');
   setWeeklyPullStatus('', '', 'mo');
   renderMonthlySummary();
-  if (activeBrand) pullMonthlyFromApis();
+  if (activeBrand) { pullMonthlyFromApis(); refreshMonthlyFormStatus(); }
 }
 
 // The combined picture the deck leads with: Shopify's store totals next to what the ad accounts
@@ -7793,6 +7836,7 @@ function handleMonthlyMonthSelect() {
 
   updateMonthlyManualLabels();
   pullMonthlyFromApis();
+  refreshMonthlyFormStatus();
 }
 
 // The calendar month before the one starting on startStr — the same window reports.php compares
@@ -7853,6 +7897,7 @@ async function pullMonthlyFromApis() {
     if (seq !== _monthlyPullSeq) return;
     applyWeeklyPulled('current', stats.current.channels, 'mo');
     applyWeeklyPulled('previous', stats.previous.channels, 'mo');
+    lockMonthlyApiRows(conn);
     renderMonthlySummary();
 
     const label = { shopify: 'Shopify', meta: 'Meta', google_ads: 'Google Ads' };
@@ -7887,6 +7932,110 @@ async function pullMonthlyFromApis() {
   }
 }
 
+// Rows for channels read from an API can't be edited: the server ignores typed values for them
+// anyway (reports.php apiConnectedChannels), so the grid shows them as pulled.
+// ── Numbers from the APIs are read-only everywhere ──
+// The channels a brand pulls from the APIs; mirrors apiConnectedChannels() in api/config.php,
+// which the server enforces whatever the screen sends.
+function brandApiChannels(brand) {
+  let int = brand ? brand.integrations_json : null;
+  if (typeof int === 'string') { try { int = JSON.parse(int); } catch (e) { int = null; } }
+  int = int || {};
+  const out = [];
+  if (int.shopify_enabled && int.shopify_subdomain && int.website_source !== 'custom') out.push('shopify');
+  if (int.meta_ad_account_ids) out.push('meta');
+  if (int.google_ads_enabled && int.google_ads_customer_id) out.push('google');
+  return out;
+}
+function fullBrand(brand) {
+  if (!brand) return null;
+  if (brand.integrations_json !== undefined) return brand;
+  return (typeof allBrands !== 'undefined' && allBrands || []).find(b => b.id === brand.id) || brand;
+}
+function apiTagEl() {
+  const tag = document.createElement('span');
+  tag.className = 'mo-api-tag';
+  tag.textContent = 'From API';
+  tag.title = 'Pulled from the API. These numbers cannot be typed over.';
+  tag.style.cssText = 'font-size:9.5px;font-weight:700;color:#12805C;background:#E7F6EF;border-radius:20px;padding:2px 8px;margin-left:6px;text-transform:none;letter-spacing:0';
+  return tag;
+}
+function makeApiReadOnly(box, head) {
+  box.querySelectorAll('input').forEach(i => { i.readOnly = true; i.style.background = '#eef2f7'; i.style.color = 'var(--dark)'; i.title = 'From the API'; });
+  box.querySelectorAll('.btn.danger').forEach(b => b.remove());
+  if (head && !head.querySelector('.mo-api-tag')) head.appendChild(apiTagEl());
+}
+// Weekly ('wk') and monthly ('mo') builders: rows of API channels can't be edited or removed.
+function lockBuilderApiRows(prefix, extra) {
+  const locked = new Set(brandApiChannels(fullBrand(activeBrand)).concat(extra || []));
+  document.querySelectorAll(`#${prefix}-current-channels .wk-manual-row, #${prefix}-previous-channels .wk-manual-row`).forEach(row => {
+    if (!locked.has(row.dataset.channel)) return;
+    makeApiReadOnly(row, row.querySelector('span, div > div'));
+  });
+}
+
+function lockMonthlyApiRows(conn) {
+  const extra = [];
+  if (conn.shopify && brandWebsiteSource(activeBrand) !== 'custom') extra.push('shopify');
+  if (conn.meta) extra.push('meta');
+  if (conn.google_ads) extra.push('google');
+  lockBuilderApiRows('mo', extra);
+}
+
+let _moForm = null;
+function monthlyFormMonth() { return document.getElementById('monthly-rep-month').value; }
+
+function renderMonthlyFormStatus() {
+  const st = document.getElementById('mo-form-status');
+  const url = document.getElementById('mo-form-url');
+  const show = !!(_moForm && _moForm.exists);
+  url.style.display = document.getElementById('btn-mo-form-copy').style.display = document.getElementById('btn-mo-form-refresh').style.display = show ? '' : 'none';
+  document.getElementById('btn-mo-form-link').textContent = show ? 'Extend link' : 'Get form link';
+  if (!show) { st.innerHTML = 'No form for this month yet.'; return; }
+  url.value = _moForm.url;
+  if (_moForm.submitted) {
+    const d = _moForm.data || {};
+    const got = ['email', 'whatsapp', 'sms', 'push', 'offline', 'influencer'].filter(k => d[k] && Object.keys(d[k]).length);
+    if ((d.marketplaces || []).length) got.push(d.marketplaces.map(m => m.name).join(', '));
+    const notes = (d.work_notes || []).length;
+    st.innerHTML = `<span style="color:#12805C;font-weight:700">Filled in by ${escapeHtml(_moForm.submitted_name || '')}</span> on ${escapeHtml(String(_moForm.submitted_at || '').slice(0, 16))}. ` +
+      (got.length ? 'Channels: ' + escapeHtml(got.join(' · ')) + '. ' : 'No channel numbers. ') + (notes ? `${notes} work note${notes > 1 ? 's' : ''}.` : '');
+  } else {
+    st.innerHTML = _moForm.expired
+      ? '<span style="color:#B54708;font-weight:700">The link has expired.</span> Press Extend link to open it again.'
+      : 'Waiting for answers. Share the link with whoever has the numbers.';
+  }
+}
+
+async function refreshMonthlyFormStatus() {
+  _moForm = null;
+  const month = monthlyFormMonth();
+  if (!activeBrand || !month) return renderMonthlyFormStatus();
+  try {
+    const r = await api(`/api/manual-input.php?action=status&brand_id=${activeBrand.id}&month=${month}`);
+    if (monthlyFormMonth() === month) { _moForm = r && r.ok ? r : null; renderMonthlyFormStatus(); }
+  } catch (e) { renderMonthlyFormStatus(); }
+}
+
+async function getMonthlyFormLink() {
+  const month = monthlyFormMonth();
+  if (!activeBrand || !month) return alert('Pick a brand and month first.');
+  try {
+    const r = await api('/api/manual-input.php?action=link', 'POST', { brand_id: activeBrand.id, month });
+    if (!r || !r.ok) return alert(r?.error || 'Could not create the link.');
+    await refreshMonthlyFormStatus();
+    copyMonthlyFormLink();
+  } catch (e) { alert('Could not create the link: ' + e.message); }
+}
+
+function copyMonthlyFormLink() {
+  const url = document.getElementById('mo-form-url').value;
+  if (!url) return;
+  (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(
+    () => showToast('Form link copied', 'success'),
+    () => { document.getElementById('mo-form-url').select(); document.execCommand('copy'); showToast('Form link copied', 'success'); });
+}
+
 async function submitGenerateMonthlyReport() {
   if (!activeBrand) return alert('Pick a brand first.');
   const start = document.getElementById('monthly-rep-start-date').value;
@@ -7898,10 +8047,14 @@ async function submitGenerateMonthlyReport() {
   }
 
   // The headline numbers come from the This Month / Previous Month grid, like the weekly report.
+  // API channels are read from the synced data on the server; the grid only adds channels
+  // with no API connection.
   const manual = collectWeeklyManual('mo');
   if (Object.keys(manual.current).length === 0) {
-    return alert('Enter at least one channel’s numbers for this month before generating.');
+    return alert('Nothing was pulled for this month yet. Press Pull again, or add a channel with no API connection, before generating.');
   }
+  if (_moForm && _moForm.exists && !_moForm.submitted &&
+      !confirm('The form for email, WhatsApp, marketplaces and other channels has not been filled in yet, so those channels and the team notes will be left out of the deck.\n\nGenerate anyway?')) return;
 
   const btn = document.getElementById('btn-generate-monthly-report');
 
@@ -7930,41 +8083,12 @@ async function submitGenerateMonthlyReport() {
   btn.disabled = true;
   btn.textContent = 'Writing the deck… (up to 2 minutes)';
   
-  const ownedMedia = {
-    email: {
-      spend: parseFloat(document.getElementById('manual-email-spend').value) || 0,
-      revenue: parseFloat(document.getElementById('manual-email-revenue').value) || 0,
-      orders: parseInt(document.getElementById('manual-email-orders').value) || 0,
-      sent: parseInt(document.getElementById('manual-email-sent').value) || 0,
-      open_rate: parseFloat(document.getElementById('manual-email-open').value) || 0,
-      click_rate: parseFloat(document.getElementById('manual-email-click').value) || 0
-    },
-    whatsapp: {
-      spend: parseFloat(document.getElementById('manual-wa-spend').value) || 0,
-      revenue: parseFloat(document.getElementById('manual-wa-revenue').value) || 0,
-      orders: parseInt(document.getElementById('manual-wa-orders').value) || 0,
-      sent: parseInt(document.getElementById('manual-wa-sent').value) || 0
-    },
-    marketplace: {
-      spend: parseFloat(document.getElementById('manual-mp-spend').value) || 0,
-      revenue: parseFloat(document.getElementById('manual-mp-revenue').value) || 0,
-      orders: parseInt(document.getElementById('manual-mp-orders').value) || 0
-    },
-    push: {
-      sent: parseInt(document.getElementById('manual-push-sent').value) || 0,
-      revenue: parseFloat(document.getElementById('manual-push-revenue').value) || 0,
-      open_rate: parseFloat(document.getElementById('manual-push-open').value) || 0,
-      click_rate: parseFloat(document.getElementById('manual-push-click').value) || 0
-    }
-  };
-  
   const payload = {
     brand_id: activeBrand.id,
     report_type: 'monthly',
     start_date: start,
     end_date: end,
     manual_input: manual,
-    owned_media: ownedMedia,
     api_sync_data: syncedMonthlyData || {}
   };
   
@@ -7972,6 +8096,7 @@ async function submitGenerateMonthlyReport() {
     const r = await api('/api/reports?action=create', 'POST', payload);
     if (r && r.ok) {
       if (r.ai_error) alert(`The deck was created, but the written analysis failed (${r.ai_error}), so its summary and recommendation slides are left out. Generate again to retry.`);
+      else if (r.sync_gaps && r.sync_gaps.length) alert(`The deck was created, but ${r.sync_gaps.join(' and ')}. Press Pull again and generate again to fill the gap.`);
       else showToast('Monthly deck created. Opening it…', 'success');
       // Reload list to get unique_token, then open
       await initMonthlyReportsPage();

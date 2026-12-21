@@ -17,6 +17,14 @@ const F_PACE_MISS    = 10;
 const CH_LABELS = ['meta'=>'META','google'=>'Google','mp'=>'Marketplace','ret'=>'Retention'];
 
 // ── Core calculation engine ──────────────────────────────────
+/** A budget month's actual sales, exactly as the grid computes them. */
+function monthSalesReal(string $monthId): float {
+    $month = dbGet('SELECT * FROM budget_months WHERE id=?', [$monthId]);
+    if (!$month) return 0.0;
+    $c = computeMonth($month, dbAll('SELECT * FROM budget_days WHERE month_id=? ORDER BY day_number', [$monthId]));
+    return (float)($c['summary']['totalSalesReal'] ?? 0);
+}
+
 function computeMonth(array $month, array $dayRows): array {
     $target        = (float)$month['revenue_target'];
     $roas          = (float)($month['overall_roas'] ?: 5);
@@ -630,6 +638,9 @@ if ($method === 'GET' && $action === 'brands') {
     $result = [];
     foreach ($brands as $b) {
         $latest = dbGet('SELECT bm.id,bm.label,bm.year,bm.month,bm.total_days,bm.revenue_target,bm.channels, COUNT(bd.id) as days_entered, COALESCE(SUM(bd.meta_sales),0)+COALESCE(SUM(bd.google_sales),0)+COALESCE(SUM(bd.mp_sales),0)+COALESCE(SUM(bd.ret_sales),0) as total_sales FROM budget_months bm LEFT JOIN budget_days bd ON bd.month_id=bm.id WHERE bm.brand_id=? GROUP BY bm.id ORDER BY bm.year DESC,bm.month DESC LIMIT 1', [$b['id']]);
+        // Sales as the budget grid totals them (synced channel data first, old columns as fallback);
+        // the old columns alone miss every synced day.
+        if ($latest) $latest['total_sales'] = monthSalesReal($latest['id']);
         $result[] = array_merge($b, ['latest_month'=>$latest]);
     }
     json_out($result);
@@ -654,6 +665,8 @@ if ($method === 'GET' && $action === 'months' && $brandId) {
     $brand = dbGet('SELECT * FROM brands WHERE id=?',[$brandId]);
     if (!$brand || !canAccessBrand($user,$brand['slug'])) json_err('Access denied',403);
     $months = dbAll('SELECT bm.*,COUNT(bd.id) as days_entered,COALESCE(SUM(bd.meta_sales),0)+COALESCE(SUM(bd.google_sales),0)+COALESCE(SUM(bd.mp_sales),0)+COALESCE(SUM(bd.ret_sales),0) as total_sales_real FROM budget_months bm LEFT JOIN budget_days bd ON bd.month_id=bm.id WHERE bm.brand_id=? GROUP BY bm.id ORDER BY bm.year DESC,bm.month DESC',[$brandId]);
+    foreach ($months as &$m) $m['total_sales_real'] = monthSalesReal($m['id']);
+    unset($m);
     json_out($months);
 }
 
@@ -713,9 +726,21 @@ if ($method === 'PUT' && $action === 'day' && $monthId && $dayNum) {
     $b = body();
     $nf = fn($k) => isset($b[$k])&&$b[$k]!=='' ? (float)$b[$k] : null;
     $ni = fn($k) => isset($b[$k])&&$b[$k]!=='' ? (int)$b[$k]   : null;
-    $chJson = isset($b['channels_data']) ? json_encode($b['channels_data']) : null;
-    
-    $existing = dbGet('SELECT id FROM budget_days WHERE month_id=? AND day_number=?',[$monthId,$dayNum]);
+    $existing = dbGet('SELECT id, channels_json FROM budget_days WHERE month_id=? AND day_number=?',[$monthId,$dayNum]);
+    // Shopify / Meta / Google keep their synced numbers; only other channels take what was typed.
+    $brandRow = dbGet('SELECT * FROM brands WHERE id=?', [$month['brand_id']]) ?: [];
+    $chJson = null;
+    if (isset($b['channels_data']) && is_array($b['channels_data'])) {
+        $merged = mergeTypedDayChannels($brandRow, $b['channels_data'], $existing['channels_json'] ?? null);
+        $chJson = json_encode($merged);
+        foreach (apiConnectedChannels($brandRow) as $ch) {
+            if (!in_array($ch, ['meta', 'google'], true)) continue;
+            $b["{$ch}_sales"] = $merged[$ch]['sales'] ?? '';
+            $b["{$ch}_spend"] = $merged[$ch]['spend'] ?? '';
+        }
+        // Rebuilt so the column values below read the locked numbers (arrow functions copy $b when made).
+        $nf = fn($k) => isset($b[$k])&&$b[$k]!=='' ? (float)$b[$k] : null;
+    }
     if ($existing) {
         dbRun('UPDATE budget_days SET meta_sales=?,meta_spend=?,google_sales=?,google_spend=?,mp_sales=?,mp_spend=?,ret_sales=?,ret_spend=?,followers_real=?,posts_real=?,channels_json=?,day_date=?,entered_by=? WHERE id=?',
             [$nf('meta_sales'),$nf('meta_spend'),$nf('google_sales'),$nf('google_spend'),$nf('mp_sales'),$nf('mp_spend'),$nf('ret_sales'),$nf('ret_spend'),$ni('followers_real'),$ni('posts_real'),$chJson,$b['day_date']??null,$user['name'],$existing['id']]);

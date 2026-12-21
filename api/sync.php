@@ -120,11 +120,26 @@ if ($action === 'test_connections') {
 
     // Resolve real (unmasked) tokens up front — trimmed defensively in case stray whitespace/
     // newlines got saved into an older record before the save form started trimming on its own.
-    $shopifyTok = trim($int['shopify_access_token'] ?? '');
-    if (empty($shopifyTok) || $shopifyTok === str_repeat('·', 8) || $shopifyTok === str_repeat('•', 16)) {
-        $dbBrand = dbGet('SELECT integrations_json FROM brands WHERE id=?', [$brand['id']]);
-        $dbInt = json_decode($dbBrand['integrations_json'] ?? '{}', true);
-        $shopifyTok = trim($dbInt['shopify_access_token'] ?? '');
+    // Shopify: test what is typed in the form (an access token, or a client ID and secret for a
+    // 24-hour token) before it is saved; otherwise test the saved connection.
+    $isMasked = fn($v) => $v === '' || $v === str_repeat('·', 8) || $v === str_repeat('•', 16);
+    $shopifyTok = ''; $shopifyTokErr = ''; $shopifyTokNote = '';
+    $formMode = $int['shopify_auth_mode'] ?? '';
+    $typedTok = trim($int['shopify_access_token'] ?? '');
+    $typedId = trim($int['shopify_client_id'] ?? '');
+    $typedSecret = trim($int['shopify_client_secret'] ?? '');
+    if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain'])) {
+        if ($formMode === 'client_credentials' && $typedId !== '' && !$isMasked($typedSecret)) {
+            $t = shopifyClientCredentialsToken((string)$int['shopify_subdomain'], $typedId, $typedSecret);
+            $shopifyTok = $t['token'] ?? ''; $shopifyTokErr = $t['error'] ?? '';
+            if ($shopifyTok !== '') $shopifyTokNote = ' – client ID and secret work; a new token is generated on every pull';
+        } elseif ($formMode !== 'client_credentials' && !$isMasked($typedTok)) {
+            $shopifyTok = $typedTok;
+        } else {
+            $t = shopifyAccessToken($brand['id']);
+            $shopifyTok = $t['token'] ?? ''; $shopifyTokErr = $t['error'] ?? '';
+            if ($shopifyTok !== '' && ($t['mode'] ?? '') === 'client_credentials') $shopifyTokNote = ' – new token generated from the client ID and secret';
+        }
     }
     $metaTok = trim($int['meta_access_token'] ?? '');
     if (empty($metaTok) || $metaTok === str_repeat('·', 8) || $metaTok === str_repeat('•', 16)) {
@@ -272,6 +287,8 @@ if ($action === 'test_connections') {
         curl_multi_remove_handle($mh, $ch);
         curl_close($ch);
     }
+    if ($shopifyTokErr !== '') $res['shopify'] = 'Failed (' . $shopifyTokErr . ')';
+    elseif (($res['shopify'] ?? '') === 'Connected' && $shopifyTokNote !== '') $res['shopify'] .= $shopifyTokNote;
     curl_multi_close($mh);
 
     // Collapse the per-account meta_0/meta_1/... results (added above so every configured
@@ -305,11 +322,12 @@ if (empty($startDate) || empty($endDate)) {
 $dailyOnly = $mode === 'daily';
 
 // Resolve password / token obfuscation values (trimmed defensively — see test_connections above)
-$shopifyToken = trim($int['shopify_access_token'] ?? '');
-if ($shopifyToken === str_repeat('·', 8)) {
-    $dbBrand = dbGet('SELECT integrations_json FROM brands WHERE id=?', [$brand['id']]);
-    $dbInt = json_decode($dbBrand['integrations_json'] ?? '{}', true);
-    $shopifyToken = trim($dbInt['shopify_access_token'] ?? '');
+// Shopify: a saved access token, or a 24-hour token from the brand's client ID and secret.
+$shopifyToken = ''; $shopifyTokenError = '';
+if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain'])) {
+    $t = shopifyAccessToken($brand['id']);
+    $shopifyToken = $t['token'] ?? '';
+    $shopifyTokenError = $t['error'] ?? '';
 }
 
 $metaToken = trim($int['meta_access_token'] ?? '');
@@ -329,6 +347,7 @@ $gAccessToken = getGoogleAccessToken();
 // shared token is missing or expired, all three quietly return zero data below with nothing
 // in the sync output to explain why — surface it explicitly instead.
 $syncWarnings = [];
+if ($shopifyTokenError !== '') $syncWarnings[] = 'Shopify was not pulled: ' . $shopifyTokenError;
 if (!$gAccessToken && (!empty($int['google_ads_enabled']) || !empty($int['ga4_property_id']) || !empty($int['gsc_site_url']))) {
     $syncWarnings[] = 'Google Ads / GA4 / Search Console data was not pulled: the shared Google account is not connected (or its access has expired). This is a separate, org-wide connection from the per-brand integration fields — ask a superadmin to reconnect it under Admin → Google Global Keys.';
 }
@@ -377,6 +396,8 @@ $gscQueries = [];
 $shopifyProducts = [];
 $shopifyLocations = [];
 $shopifyCampaigns = [];
+$shopifyAttributionMeta = null;
+$workLog = ['meta' => null, 'google' => null];
 $cohortMatrix = [];
 
 // ── CRAWL THIRD-PARTY APIS FOR RANGE ──
@@ -506,7 +527,8 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
     $prodAgg = [];
     $cityAgg = [];
     $utmAgg = [];
-    
+    $attrOrders = [];   // order id => ['value' => net sales, 'channel' => attributed channel]
+
     $seenCustomers = [];
     $newCustomersCount = 0;
 
@@ -562,7 +584,12 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
             if (empty($name)) continue;
             $qty = (int)($item['quantity'] ?? 0);
             $price = (float)($item['price'] ?? 0.0);
-            $lineRevenue = $qty * $price;
+            // After the discounts applied to this line, so products, regions and the
+            // attribution table all count sales the same way (the order's subtotal: products
+            // after discounts, before shipping and tax).
+            $lineDiscount = 0.0;
+            foreach ($item['discount_allocations'] ?? [] as $da) $lineDiscount += (float)($da['amount'] ?? 0);
+            $lineRevenue = max(0, $qty * $price - $lineDiscount);
             if (!isset($prodAgg[$name])) $prodAgg[$name] = ['name' => $name, 'orders' => 0, 'revenue' => 0, 'regions' => []];
             $prodAgg[$name]['orders'] += $qty;
             $prodAgg[$name]['revenue'] += $lineRevenue;
@@ -580,38 +607,17 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
             } catch (Throwable $e) {}
         }
 
-        // UTM campaign mapping — classified straight into report-ready channel buckets
-        // (Meta/Google split into Paid vs Organic, WhatsApp broadcast traffic, and a catch-all
-        // "Others" bucket for Direct/email/everything-low-traffic) instead of one row per raw
-        // source+campaign pair, since the attribution slide reports channel-level totals.
-        $landing = $order['landing_site'] ?? '';
-        $referring = $order['referring_site'] ?? '';
-
-        $rawSource = '';
-        $rawCampaign = '';
-        if (preg_match('/utm_source=([^&]+)/', $landing, $m)) $rawSource = strtolower(urldecode($m[1]));
-        if (preg_match('/utm_campaign=([^&]+)/', $landing, $m)) $rawCampaign = strtolower(urldecode($m[1]));
-
-        $channel = 'Others';
-        if ($rawSource !== '') {
-            if (preg_match('/zingbot|whatsapp/', $rawSource)) {
-                $channel = 'WhatsApp';
-            } elseif (preg_match('/facebook|instagram|^fb$|^ig$|meta/', $rawSource)) {
-                $channel = 'Meta Paid';
-            } elseif (preg_match('/google/', $rawSource)) {
-                $channel = strpos($rawCampaign, 'organic') !== false ? 'Google Organic' : 'Google Paid';
-            }
-        } elseif (!empty($referring)) {
-            if (preg_match('/instagram\.com|facebook\.com/i', $referring)) {
-                $channel = 'Meta Organic';
-            } elseif (preg_match('/google\./i', $referring)) {
-                $channel = 'Google Organic';
-            }
+        // Attribution: one channel per order, so the channel rows add up to exactly the orders
+        // and sales in the period (see shopifyOrderChannel() below). The order's own landing /
+        // referring site is the fallback; Shopify's customer-journey data replaces it after the
+        // loop when the token can read it.
+        if (!$dailyOnly && !empty($order['id'])) {
+            $attrOrders[(string)$order['id']] = [
+                'value' => $subtotal,
+                'channel' => shopifyOrderChannel(
+                    ['landing' => $order['landing_site'] ?? '', 'referrer' => $order['referring_site'] ?? ''], null),
+            ];
         }
-
-        if (!isset($utmAgg[$channel])) $utmAgg[$channel] = ['channel' => $channel, 'orders' => 0, 'revenue' => 0];
-        $utmAgg[$channel]['orders'] += 1;
-        $utmAgg[$channel]['revenue'] += $subtotal;
     }
     if (db()->inTransaction()) db()->commit();
 
@@ -678,8 +684,54 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
     usort($cityAgg, fn($a, $b) => $b['revenue'] <=> $a['revenue']);
     $shopifyLocations = array_slice($cityAgg, 0, 8);
 
+    // Shopify's own record of how each customer arrived (customerJourneySummary), 50 orders a
+    // call. Last non-direct click, as Shopify Analytics attributes by default: the last visit,
+    // unless that was direct and an earlier visit came from a channel.
+    $journeyRead = 0;
+    if (!$dailyOnly && $attrOrders) {
+        $journeyErr = null;
+        foreach (array_chunk(array_keys($attrOrders), 50) as $chunk) {
+            $visitFields = 'source referrerUrl landingPage utmParameters { source medium campaign }';
+            $ch = curl_init("https://{$sub}.myshopify.com/admin/api/2025-01/graphql.json");
+            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_TIMEOUT => 30,
+                CURLOPT_HTTPHEADER => ["X-Shopify-Access-Token: {$shopifyToken}", 'Content-Type: application/json'],
+                CURLOPT_POSTFIELDS => json_encode([
+                    'query' => "query(\$ids:[ID!]!){ nodes(ids:\$ids){ ... on Order { legacyResourceId customerJourneySummary { ready firstVisit { {$visitFields} } lastVisit { {$visitFields} } } } } }",
+                    'variables' => ['ids' => array_map(fn($id) => "gid://shopify/Order/{$id}", $chunk)],
+                ])]);
+            $gql = json_decode((string)curl_exec($ch), true);
+            curl_close($ch);
+            if (!empty($gql['errors']) || !isset($gql['data']['nodes'])) {
+                $journeyErr = (string)($gql['errors'][0]['message'] ?? 'no response');
+                break;
+            }
+            foreach ($gql['data']['nodes'] as $node) {
+                $oid = (string)($node['legacyResourceId'] ?? '');
+                $j = $node['customerJourneySummary'] ?? null;
+                if ($oid === '' || !isset($attrOrders[$oid]) || !$j || (!$j['lastVisit'] && !$j['firstVisit'])) continue;
+                $attrOrders[$oid]['channel'] = shopifyOrderChannel($j['lastVisit'] ?? null, $j['firstVisit'] ?? null);
+                $journeyRead++;
+            }
+        }
+        if ($journeyErr !== null) {
+            $syncWarnings[] = "Shopify did not share its customer-journey data ({$journeyErr}), so the attribution slide uses each order's landing page and referrer instead.";
+        }
+    }
+    foreach ($attrOrders as $a) {
+        $c = $a['channel'];
+        if (!isset($utmAgg[$c])) $utmAgg[$c] = ['channel' => $c, 'orders' => 0, 'revenue' => 0, 'paid' => in_array($c, SHOPIFY_PAID_CHANNELS, true)];
+        $utmAgg[$c]['orders'] += 1;
+        $utmAgg[$c]['revenue'] += $a['value'];
+    }
     usort($utmAgg, fn($a, $b) => $b['revenue'] <=> $a['revenue']);
-    $shopifyCampaigns = $utmAgg; // at most 6 channel buckets now, nothing to slice
+    $shopifyCampaigns = array_values($utmAgg);
+    $shopifyAttributionMeta = [
+        'model' => 'last non-direct click',
+        'source' => $journeyRead > 0 ? 'shopify_customer_journey' : 'landing_page_utm',
+        'basis' => 'net sales (products after discounts, before shipping and tax), cancelled orders excluded',
+        'orders' => count($attrOrders),
+        'revenue' => round(array_sum(array_column($attrOrders, 'value')), 2),
+    ];
 
     // ── BACKFILL THE COHORT LEDGER WITH A TRAILING HISTORICAL WINDOW ──
     // The ledger otherwise only grows from orders inside each report's own date range, so the
@@ -740,13 +792,60 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
             $ordersByCustomerMonth[$o['shopify_customer_id']][substr($o['order_date'], 0, 7)] = true;
         }
 
+        // The six acquisition months ending with the report's month (later months, synced for a
+        // newer report, don't belong in this deck).
+        $reportMonth = substr($endDate, 0, 7);
+        $cohortWindow = [];
+        for ($i = 5; $i >= 0; $i--) $cohortWindow[] = date('Y-m', strtotime($reportMonth . "-01 -{$i} months"));
+
+        // The ledger only reaches back ~6 months, so a customer whose real first order is older
+        // looks new there. Ask Shopify for each candidate's true first order and keep only real
+        // first-time buyers in each cohort.
+        $candidates = array_keys(array_filter($firstMonthByCustomer, fn($m) => in_array($m, $cohortWindow, true)));
+        $trueFirstMonth = [];
+        $cohortCheckFailed = false;
+        foreach (array_chunk(array_chunk($candidates, 100), 8) as $wave) {
+            $mh = curl_multi_init();
+            $handles = [];
+            foreach ($wave as $i => $chunk) {
+                $ch = curl_init("https://{$sub}.myshopify.com/admin/api/2025-01/graphql.json");
+                curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_TIMEOUT => 30,
+                    CURLOPT_HTTPHEADER => ["X-Shopify-Access-Token: {$shopifyToken}", 'Content-Type: application/json'],
+                    CURLOPT_POSTFIELDS => json_encode([
+                        'query' => 'query($ids:[ID!]!){ nodes(ids:$ids){ ... on Customer { legacyResourceId orders(first:1, sortKey:CREATED_AT){ nodes{ createdAt } } } } }',
+                        'variables' => ['ids' => array_map(fn($c) => "gid://shopify/Customer/{$c}", $chunk)],
+                    ])]);
+                curl_multi_add_handle($mh, $ch);
+                $handles[$i] = $ch;
+            }
+            do { curl_multi_exec($mh, $running); curl_multi_select($mh, 1.0); } while ($running > 0);
+            foreach ($handles as $ch) {
+                $gql = json_decode((string)curl_multi_getcontent($ch), true);
+                curl_multi_remove_handle($mh, $ch);
+                curl_close($ch);
+                if (!isset($gql['data']['nodes'])) { $cohortCheckFailed = true; continue; }
+                foreach ($gql['data']['nodes'] as $node) {
+                    $created = $node['orders']['nodes'][0]['createdAt'] ?? null;
+                    if (!empty($node['legacyResourceId']) && $created) {
+                        // Shopify gives UTC; the store's months are IST.
+                        $trueFirstMonth[(string)$node['legacyResourceId']] = date('Y-m', strtotime($created) + 19800);
+                    }
+                }
+            }
+            curl_multi_close($mh);
+        }
+        if ($cohortCheckFailed) {
+            $syncWarnings[] = 'Shopify did not confirm every customer’s first order, so the cohort table may count a few returning customers as new.';
+        }
+
         $cohorts = [];
-        foreach ($firstMonthByCustomer as $cust => $month) {
+        foreach ($candidates as $cust) {
+            $month = $firstMonthByCustomer[$cust];
+            if (isset($trueFirstMonth[$cust]) && $trueFirstMonth[$cust] < $month) continue;   // bought before the ledger began
             $cohorts[$month][] = $cust;
         }
         ksort($cohorts);
-        $reportMonth = substr($endDate, 0, 7);
-        $recentCohortMonths = array_slice(array_keys($cohorts), -6);
+        $recentCohortMonths = array_keys($cohorts);
 
         foreach ($recentCohortMonths as $cohortMonth) {
             $custIds = $cohorts[$cohortMonth];
@@ -777,26 +876,55 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
 // having been granted access to a newly-added account, or a rate limit now that syncing 2+
 // accounts multiplies the request count — was indistinguishable from "this account genuinely
 // has no data for the period," which is exactly what made a broken second account invisible.
+// Every insights call asks for the ad sets' own attribution setting
+// (use_unified_attribution_setting), which is what Ads Manager shows. Without it the API falls
+// back to 7-day click + 1-day view for every ad set, so an account set to 7-day click only
+// reported more purchases here than the client sees in Ads Manager. Follows paging.next so
+// accounts with more rows than one page holds are counted in full.
 function fetchMetaInsights(string $url, string $acct, array &$errors): array {
-    $ch = curl_init($url);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 25);
-    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
-    $resp = curl_exec($ch);
-    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $curlErr = curl_error($ch);
-    curl_close($ch);
+    if (strpos($url, 'use_unified_attribution_setting') === false) $url .= '&use_unified_attribution_setting=true';
+    return fetchMetaPaged($url, $acct, $errors);
+}
 
-    if ($resp === false) {
-        $errors[$acct][] = "Request failed: {$curlErr}";
-        return [];
+function fetchMetaPaged(string $url, string $acct, array &$errors): array {
+    $rows = [];
+    for ($page = 0; $url && $page < 30; $page++) {
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 25);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        $resp = curl_exec($ch);
+        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlErr = curl_error($ch);
+        curl_close($ch);
+
+        if ($resp === false) {
+            $errors[$acct][] = "Request failed: {$curlErr}";
+            return $rows;
+        }
+        $data = json_decode($resp, true);
+        if ($status !== 200 || isset($data['error'])) {
+            $errors[$acct][] = $data['error']['message'] ?? "HTTP {$status}";
+            return $rows;
+        }
+        $rows = array_merge($rows, $data['data'] ?? []);
+        $url = $data['paging']['next'] ?? null;
     }
-    $data = json_decode($resp, true);
-    if ($status !== 200 || isset($data['error'])) {
-        $errors[$acct][] = $data['error']['message'] ?? "HTTP {$status}";
-        return [];
+    return $rows;
+}
+
+// Meta's "Purchases" and "Purchase conversion value" as Ads Manager shows them. Meta reports the
+// same purchases under several action types (purchase, omni_purchase,
+// offsite_conversion.fb_pixel_purchase, onsite_web_purchase, …) that overlap, so they must never
+// be added together: take omni_purchase (Ads Manager's column since 2023), else purchase, else
+// the pixel purchase.
+function metaPurchaseValue(array $list): float {
+    $by = [];
+    foreach ($list as $a) $by[$a['action_type'] ?? ''] = (float)($a['value'] ?? 0);
+    foreach (['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase'] as $t) {
+        if (isset($by[$t])) return $by[$t];
     }
-    return $data['data'] ?? [];
+    return 0.0;
 }
 
 // B. Meta Ads insights
@@ -823,14 +951,8 @@ if (!empty($int['meta_ad_account_ids']) && !empty($metaToken)) {
                 $metaDaily[$day] = ['spend' => 0, 'sales' => 0, 'orders' => 0, 'clicks' => 0, 'impressions' => 0];
             }
             $dspend = (float)($d['spend'] ?? 0.0);
-            $drev = 0.0;
-            $dorders = 0;
-            foreach ($d['action_values'] ?? [] as $av) {
-                if ($av['action_type'] === 'purchase') $drev = (float)$av['value'];
-            }
-            foreach ($d['actions'] ?? [] as $ac) {
-                if ($ac['action_type'] === 'purchase') $dorders = (int)$ac['value'];
-            }
+            $drev = metaPurchaseValue($d['action_values'] ?? []);
+            $dorders = (int)round(metaPurchaseValue($d['actions'] ?? []));
             $metaDaily[$day]['spend'] += $dspend;
             $metaDaily[$day]['sales'] += $drev;
             $metaDaily[$day]['orders'] += $dorders;
@@ -846,14 +968,8 @@ if (!empty($int['meta_ad_account_ids']) && !empty($metaToken)) {
 
         foreach (fetchMetaInsights($curlUrl, $acct, $metaSyncErrors) as $row) {
             $spend = (float)($row['spend'] ?? 0.0);
-            $revenue = 0.0;
-            $orders = 0;
-            foreach ($row['action_values'] ?? [] as $av) {
-                if ($av['action_type'] === 'purchase') $revenue = (float)$av['value'];
-            }
-            foreach ($row['actions'] ?? [] as $ac) {
-                if ($ac['action_type'] === 'purchase') $orders = (int)$ac['value'];
-            }
+            $revenue = metaPurchaseValue($row['action_values'] ?? []);
+            $orders = (int)round(metaPurchaseValue($row['actions'] ?? []));
             $metaCampaigns[] = [
                 'channel' => 'META',
                 'name' => $row['campaign_name'] ?? 'Campaign',
@@ -867,22 +983,16 @@ if (!empty($int['meta_ad_account_ids']) && !empty($metaToken)) {
         
         // 3. Creative Ad breakdown
         $adf = urlencode("ad_id,ad_name,spend,ctr,actions,action_values");
-        $adUrl = "https://graph.facebook.com/v21.0/{$acct}/insights?fields={$adf}&level=ad&limit=50&time_range=" . urlencode($timeRange) . "&access_token=" . urlencode($metaToken);
+        $adUrl = "https://graph.facebook.com/v21.0/{$acct}/insights?fields={$adf}&level=ad&limit=200&time_range=" . urlencode($timeRange) . "&access_token=" . urlencode($metaToken);
 
         $adRows = fetchMetaInsights($adUrl, $acct, $metaSyncErrors);
         // "Angles tested" = distinct ads that actually spent budget this period.
         $metaAnglesTested += count(array_filter($adRows, fn($ad) => (float)($ad['spend'] ?? 0) > 0));
 
         foreach ($adRows as $ad) {
-            $adOrders = 0;
-            $adRevenue = 0.0;
             $adSpend = (float)($ad['spend'] ?? 0.0);
-            foreach ($ad['actions'] ?? [] as $ac) {
-                if ($ac['action_type'] === 'purchase') $adOrders = (int)$ac['value'];
-            }
-            foreach ($ad['action_values'] ?? [] as $av) {
-                if ($av['action_type'] === 'purchase') $adRevenue = (float)$av['value'];
-            }
+            $adOrders = (int)round(metaPurchaseValue($ad['actions'] ?? []));
+            $adRevenue = metaPurchaseValue($ad['action_values'] ?? []);
             if ($adOrders > 0) {
                 $metaCreatives[] = [
                     'ad_id' => $ad['ad_id'] ?? '',
@@ -905,10 +1015,7 @@ if (!empty($int['meta_ad_account_ids']) && !empty($metaToken)) {
             $position = ucwords(str_replace('_', ' ', $row['platform_position'] ?? ''));
             $label = $position ? "{$platform} {$position}" : $platform;
             $pSpend = (float)($row['spend'] ?? 0.0);
-            $pRevenue = 0.0;
-            foreach ($row['action_values'] ?? [] as $av) {
-                if ($av['action_type'] === 'purchase') $pRevenue = (float)$av['value'];
-            }
+            $pRevenue = metaPurchaseValue($row['action_values'] ?? []);
             if (!isset($metaPlacementAgg[$label])) $metaPlacementAgg[$label] = ['spend' => 0, 'revenue' => 0];
             $metaPlacementAgg[$label]['spend'] += $pSpend;
             $metaPlacementAgg[$label]['revenue'] += $pRevenue;
@@ -956,6 +1063,38 @@ if (!empty($int['meta_ad_account_ids']) && !empty($metaToken)) {
     ];
 
     $syncMetaCount = count($metaCampaigns);
+
+    // Work delivered: every change made in the ad accounts this month, from Meta's activity log,
+    // counted by kind. Only counts are kept — no names of the people who made them.
+    if (!$dailyOnly) {
+        $wl = ['campaigns_launched' => 0, 'ad_sets_launched' => 0, 'ads_launched' => 0, 'creative_updates' => 0,
+               'budget_changes' => 0, 'bid_changes' => 0, 'targeting_changes' => 0, 'status_changes' => 0, 'other_changes' => 0, 'total' => 0];
+        $logOk = false;
+        $since = strtotime($startDate . ' 00:00:00 +05:30');
+        $until = strtotime($endDate . ' 23:59:59 +05:30');
+        foreach ($accts as $acct) {
+            if (!str_starts_with($acct, 'act_')) $acct = 'act_' . $acct;
+            $actErrors = [];
+            $acts = fetchMetaPaged("https://graph.facebook.com/v21.0/{$acct}/activities?fields=event_type,event_time,object_type&since={$since}&until={$until}&limit=500&access_token=" . urlencode($metaToken), $acct, $actErrors);
+            if (!$actErrors) $logOk = true;
+            foreach ($acts as $a) {
+                $t = strtolower($a['event_type'] ?? '');
+                if ($t === '') continue;
+                $wl['total']++;
+                if ($t === 'create_campaign_group') $wl['campaigns_launched']++;
+                elseif ($t === 'create_campaign' || $t === 'create_ad_set') $wl['ad_sets_launched']++;
+                elseif ($t === 'create_ad') $wl['ads_launched']++;
+                elseif (str_contains($t, 'creative')) $wl['creative_updates']++;
+                elseif (str_contains($t, 'budget') || str_contains($t, 'spend_cap')) $wl['budget_changes']++;
+                elseif (str_contains($t, 'bid') || str_contains($t, 'optimization_goal')) $wl['bid_changes']++;
+                elseif (str_contains($t, 'target') || str_contains($t, 'audience')) $wl['targeting_changes']++;
+                elseif (str_contains($t, 'run_status') || str_contains($t, 'status')) $wl['status_changes']++;
+                else $wl['other_changes']++;
+            }
+        }
+        if ($logOk) $workLog['meta'] = $wl;
+        else $syncWarnings[] = 'Meta did not share the account activity log, so the work-delivered slide has no Meta changes. The access token needs ads_read on the ad account.';
+    }
 }
 
 // C. Google Ads API
@@ -1011,7 +1150,7 @@ if ($gAccessToken && !empty($int['google_ads_enabled']) && !empty($int['google_a
 
     if (!$dailyOnly) {
         // 2. Fetch campaigns details (including network/channel type, for the ad-structure audit)
-        $q = "SELECT campaign.name, campaign.advertising_channel_type, metrics.cost_micros, metrics.conversions, metrics.conversions_value, metrics.impressions, metrics.clicks FROM campaign WHERE segments.date BETWEEN '{$startDate}' AND '{$endDate}' AND campaign.status = 'ENABLED' ORDER BY metrics.cost_micros DESC LIMIT 50";
+        $q = "SELECT campaign.name, campaign.advertising_channel_type, metrics.cost_micros, metrics.conversions, metrics.conversions_value, metrics.impressions, metrics.clicks FROM campaign WHERE segments.date BETWEEN '{$startDate}' AND '{$endDate}' AND metrics.cost_micros > 0 ORDER BY metrics.cost_micros DESC LIMIT 500";
 
         $ch = curl_init("https://googleads.googleapis.com/" . GOOGLE_ADS_API_VERSION . "/customers/{$cust}/googleAds:search");
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -1061,7 +1200,7 @@ if ($gAccessToken && !empty($int['google_ads_enabled']) && !empty($int['google_a
 
         // 2b. Fetch top responsive search ad copy (for the creative preview slide)
         $googleSearchAds = [];
-        $qAds = "SELECT ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions, metrics.clicks, metrics.conversions_value, metrics.cost_micros FROM ad_group_ad WHERE segments.date BETWEEN '{$startDate}' AND '{$endDate}' AND ad_group_ad.status = 'ENABLED' AND campaign.advertising_channel_type = 'SEARCH' ORDER BY metrics.conversions_value DESC LIMIT 3";
+        $qAds = "SELECT ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions, metrics.clicks, metrics.conversions_value, metrics.cost_micros FROM ad_group_ad WHERE segments.date BETWEEN '{$startDate}' AND '{$endDate}' AND metrics.cost_micros > 0 AND campaign.advertising_channel_type = 'SEARCH' ORDER BY metrics.conversions_value DESC LIMIT 3";
         $chAds = curl_init("https://googleads.googleapis.com/" . GOOGLE_ADS_API_VERSION . "/customers/{$cust}/googleAds:search");
         curl_setopt($chAds, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($chAds, CURLOPT_POST, true);
@@ -1176,6 +1315,36 @@ if ($gAccessToken && !empty($int['google_ads_enabled']) && !empty($int['google_a
             ];
         }
 
+        // Work delivered: the account's change history this month, counted by kind. Google keeps
+        // change history queryable for 30 days only, so an older month is counted from day 30
+        // back and marked partial.
+        $ceStart = max(strtotime($startDate), strtotime('-29 days'));
+        $ceEnd = strtotime($endDate . ' 23:59:59');
+        if ($ceStart <= $ceEnd) {
+            $ceRows = $gSearch("SELECT change_event.change_date_time, change_event.change_resource_type, change_event.resource_change_operation, change_event.changed_fields FROM change_event WHERE change_event.change_date_time >= '" . date('Y-m-d H:i:s', $ceStart) . "' AND change_event.change_date_time <= '" . date('Y-m-d H:i:s', $ceEnd) . "' ORDER BY change_event.change_date_time DESC LIMIT 10000");
+            $gwl = ['campaigns_launched' => 0, 'ad_groups_launched' => 0, 'ads_launched' => 0, 'keywords_added' => 0, 'creative_updates' => 0,
+                    'budget_changes' => 0, 'bid_changes' => 0, 'targeting_changes' => 0, 'status_changes' => 0, 'other_changes' => 0, 'total' => 0,
+                    'partial' => strtotime($startDate) < $ceStart, 'counted_from' => date('Y-m-d', $ceStart)];
+            foreach ($ceRows as $r) {
+                $ce = $r['changeEvent'] ?? [];
+                $type = $ce['changeResourceType'] ?? '';
+                $op = $ce['resourceChangeOperation'] ?? '';
+                $fields = strtolower(is_array($ce['changedFields'] ?? null) ? implode(',', $ce['changedFields']) : (string)($ce['changedFields'] ?? ''));
+                $gwl['total']++;
+                if ($op === 'CREATE' && $type === 'CAMPAIGN') $gwl['campaigns_launched']++;
+                elseif ($op === 'CREATE' && $type === 'AD_GROUP') $gwl['ad_groups_launched']++;
+                elseif ($op === 'CREATE' && $type === 'AD_GROUP_AD') $gwl['ads_launched']++;
+                elseif ($op === 'CREATE' && $type === 'AD_GROUP_CRITERION') $gwl['keywords_added']++;
+                elseif (in_array($type, ['ASSET', 'AD', 'AD_GROUP_ASSET', 'CAMPAIGN_ASSET', 'ASSET_GROUP', 'ASSET_GROUP_ASSET'], true)) $gwl['creative_updates']++;
+                elseif ($type === 'CAMPAIGN_BUDGET' || str_contains($fields, 'budget')) $gwl['budget_changes']++;
+                elseif (preg_match('/bidding|target_cpa|target_roas|cpc_bid|bid_modifier/', $fields)) $gwl['bid_changes']++;
+                elseif (str_contains($type, 'CRITERION')) $gwl['targeting_changes']++;
+                elseif (str_contains($fields, 'status')) $gwl['status_changes']++;
+                else $gwl['other_changes']++;
+            }
+            $workLog['google'] = $gwl;
+        }
+
         $googleAdAudit = [
             'networks_tested' => count($googleNetworkAgg),
             'winning_network' => $googleWinningNetwork,
@@ -1200,43 +1369,53 @@ if (!$dailyOnly && $gAccessToken && !empty($int['ga4_property_id'])) {
     ]);
     curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode([
         'dateRanges' => [['startDate' => $startDate, 'endDate' => $endDate]],
-        'dimensions' => [['name' => 'sessionDefaultChannelGrouping']],
-        'metrics' => [['name' => 'sessions'], ['name' => 'conversions'], ['name' => 'totalRevenue']]
+        // sessionDefaultChannelGroup is the current name (…Grouping was retired). Orders are
+        // ecommercePurchases and revenue is purchaseRevenue: the old `conversions` metric counted
+        // every key event (sign-ups, leads, add-to-carts marked as key events), which inflated the
+        // conversion rate, and totalRevenue also includes ad and subscription revenue.
+        'dimensions' => [['name' => 'sessionDefaultChannelGroup']],
+        'metrics' => [['name' => 'sessions'], ['name' => 'ecommercePurchases'], ['name' => 'purchaseRevenue']]
     ]));
     $resp = curl_exec($ch);
     curl_close($ch);
-    
+
     $ga4Data = json_decode($resp, true);
+    if (!empty($ga4Data['error'])) {
+        $syncWarnings[] = 'GA4 traffic channels were not pulled (' . ($ga4Data['error']['message'] ?? 'request refused') . ').';
+    }
+    // Every channel GA4 counts as earned or owned, under the deck's labels. Paid groups (Paid
+    // Search, Paid Social, Cross-network, Display…) are left out: the ad slides cover them.
     $lmap = [
         'Organic Search' => 'SEO / Search',
         'Direct' => 'Direct',
         'Organic Social' => 'Social Organic',
-        'Referral' => 'Referral'
+        'Referral' => 'Referral',
+        'Email' => 'Email',
+        'Organic Shopping' => 'Organic Shopping',
+        'Organic Video' => 'Organic Video',
+        'SMS' => 'SMS',
+        'Mobile Push Notifications' => 'Push',
     ];
-    
+
     foreach ($ga4Data['rows'] ?? [] as $row) {
         $orig = $row['dimensionValues'][0]['value'] ?? '';
         $lbl = $lmap[$orig] ?? null;
         if (!$lbl) continue;
-        
+
         $sessions = (int)($row['metricValues'][0]['value'] ?? 0);
-        $orders = (int)($row['metricValues'][1]['value'] ?? 0);
+        $orders = (int)round((float)($row['metricValues'][1]['value'] ?? 0));
         $revenue = (float)($row['metricValues'][2]['value'] ?? 0.0);
-        
+
         $ga4Channels[$lbl] = [
             'sessions' => $sessions,
-            'convRate' => $sessions > 0 ? number_format(($orders / $sessions) * 100, 2) : '0.00',
+            'orders' => $orders,
+            'convRate' => $sessions > 0 ? number_format(($orders / $sessions) * 100, 2, '.', '') : '0.00',
             'revenue' => round($revenue)
         ];
     }
-    
-    // Fill empty defaults
-    foreach (['SEO / Search', 'Direct', 'Social Organic', 'Referral'] as $lbl) {
-        if (!isset($ga4Channels[$lbl])) {
-            $ga4Channels[$lbl] = ['sessions' => 0, 'convRate' => '0.00', 'revenue' => 0];
-        }
-    }
-    
+    // Biggest first, so the deck shows the channels that matter.
+    uasort($ga4Channels, fn($a, $b) => $b['sessions'] <=> $a['sessions']);
+
     $syncGA4Count = count($ga4Data['rows'] ?? []);
 
     // 2. The monthly deck's conversion funnel: how many sessions reached each ecommerce step.
@@ -1334,6 +1513,14 @@ if (!$dailyOnly && $gAccessToken && !empty($int['gsc_site_url'])) {
     }
     
     $syncGSCCount = count($gscQueries);
+    if (!empty($pagesData['error'])) {
+        $syncWarnings[] = 'Search Console was not pulled (' . ($pagesData['error']['message'] ?? 'request refused') . ').';
+    }
+    // Search Console publishes each day's data 2–3 days late; a deck built right after month-end
+    // would otherwise show a month missing its last days without saying so.
+    if (strtotime($endDate) > strtotime('-3 days')) {
+        $syncWarnings[] = 'Search Console data for the last 2–3 days of the month is not published yet, so its clicks and impressions will be slightly low. Pull again after ' . date('j M', strtotime($endDate . ' +3 days')) . ' for the final figures.';
+    }
 }
 
 // ── SAVE DAY-LEVEL STATISTICS TO DATABASE ──
@@ -1515,6 +1702,8 @@ $outData = [
     'shopify_products' => $shopifyProducts,
     'shopify_locations' => $shopifyLocations,
     'shopify_campaigns' => $shopifyCampaigns,
+    'shopify_attribution' => $shopifyAttributionMeta,
+    'work_log' => $workLog,
     'cohort_matrix' => $cohortMatrix
 ];
 

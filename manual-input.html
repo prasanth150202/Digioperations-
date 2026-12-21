@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Monthly numbers | Digifyce</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  /* Same system as the monthly deck (monthly-report.html): Franklin Gothic, navy ink, one blue. */
+  :root {
+    --ink: #0B1B33; --body: #33445C; --muted: #5B6B82; --line: #E3E8F0; --surface: #F5F7FB;
+    --blue: #1F4FD8; --blue-soft: #EAF0FF; --green: #12805C; --green-soft: #E7F6EF; --amber: #B54708; --amber-soft: #FFF4E5;
+    --font: 'Libre Franklin', 'Franklin Gothic Book', 'Franklin Gothic Medium', 'ITC Franklin Gothic', Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: var(--font); background: var(--surface); color: var(--body); font-size: 14px; line-height: 1.5; }
+  header { background: var(--ink); color: #fff; padding: 28px 20px 64px; }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  .logo { font-weight: 800; letter-spacing: .04em; font-size: 15px; }
+  .logo span { color: #7FA2FF; }
+  h1 { font-size: 30px; font-weight: 800; letter-spacing: -.01em; margin: 22px 0 6px; }
+  header p { color: #C7D3EA; max-width: 620px; }
+  main { margin-top: -40px; padding: 0 20px 60px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 24px; margin-bottom: 16px;
+          box-shadow: 0 1px 2px rgba(11,27,51,.04), 0 12px 28px -16px rgba(11,27,51,.18); }
+  .card h2 { font-size: 16px; font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 10px; }
+  .card h2 .rule { width: 4px; height: 18px; border-radius: 2px; background: var(--blue); }
+  .card .hint { color: var(--muted); font-size: 12.5px; margin: 4px 0 16px 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  label { display: block; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 4px; letter-spacing: .01em; }
+  input, textarea { width: 100%; font-family: var(--font); font-size: 14px; color: var(--ink); padding: 9px 11px; border: 1px solid var(--line);
+          border-radius: 10px; background: #fff; transition: border-color .15s, box-shadow .15s; }
+  input:focus, textarea:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
+  textarea { min-height: 84px; resize: vertical; }
+  .row-mp { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr auto; gap: 10px; align-items: end; margin-bottom: 10px; }
+  .btn { font-family: var(--font); font-weight: 700; font-size: 13px; border-radius: 10px; padding: 10px 16px; cursor: pointer; border: 1px solid var(--line); background: #fff; color: var(--ink); }
+  .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; padding: 12px 22px; font-size: 14px; }
+  .btn.ghost { color: var(--muted); padding: 8px 10px; }
+  .notes li { display: flex; gap: 8px; margin-bottom: 8px; }
+  .notes input { flex: 1; }
+  .submit-bar { display: flex; gap: 14px; align-items: end; flex-wrap: wrap; }
+  .submit-bar .name { flex: 1; min-width: 220px; }
+  .banner { border-radius: 12px; padding: 12px 16px; margin-bottom: 16px; font-weight: 600; font-size: 13px; display: none; }
+  .banner.ok { background: var(--green-soft); color: var(--green); display: block; }
+  .banner.warn { background: var(--amber-soft); color: var(--amber); display: block; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 10px 0 30px; }
+  @media (max-width: 640px) { .row-mp { grid-template-columns: 1fr 1fr; } h1 { font-size: 24px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="logo">DIGIFYCE<span>.</span></div>
+    <h1 id="title">Monthly numbers</h1>
+    <p>These figures go into this month’s performance report for the channels we can’t read automatically. Fill in only what applies, and leave the rest blank. You can come back and update them until the report is sent.</p>
+  </div>
+</header>
+<main class="wrap">
+  <div id="banner" class="banner"></div>
+  <form id="f" autocomplete="off">
+    <div class="card">
+      <h2><span class="rule"></span>Email marketing</h2>
+      <div class="hint">From your email tool (Klaviyo, Mailchimp, Shopify Email…) for the whole month.</div>
+      <div class="grid">
+        <div><label>Emails sent</label><input data-k="email.sent" type="number" min="0" step="1"></div>
+        <div><label>Open rate (%)</label><input data-k="email.open_rate" type="number" min="0" max="100" step="0.01"></div>
+        <div><label>Click rate (%)</label><input data-k="email.click_rate" type="number" min="0" max="100" step="0.01"></div>
+        <div><label>Orders</label><input data-k="email.orders" type="number" min="0" step="1"></div>
+        <div><label>Revenue (₹)</label><input data-k="email.revenue" type="number" min="0" step="0.01"></div>
+        <div><label>Cost (₹)</label><input data-k="email.spend" type="number" min="0" step="0.01"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span class="rule" style="background:#12805C"></span>WhatsApp and SMS</h2>
+      <div class="hint">Broadcasts and automations, from your WhatsApp or SMS provider.</div>
+      <div class="grid">
+        <div><label>WhatsApp messages sent</label><input data-k="whatsapp.sent" type="number" min="0" step="1"></div>
+        <div><label>WhatsApp orders</label><input data-k="whatsapp.orders" type="number" min="0" step="1"></div>
+        <div><label>WhatsApp revenue (₹)</label><input data-k="whatsapp.revenue" type="number" min="0" step="0.01"></div>
+        <div><label>WhatsApp cost (₹)</label><input data-k="whatsapp.spend" type="number" min="0" step="0.01"></div>
+      </div>
+      <div class="grid" style="margin-top:12px">
+        <div><label>SMS sent</label><input data-k="sms.sent" type="number" min="0" step="1"></div>
+        <div><label>SMS orders</label><input data-k="sms.orders" type="number" min="0" step="1"></div>
+        <div><label>SMS revenue (₹)</label><input data-k="sms.revenue" type="number" min="0" step="0.01"></div>
+        <div><label>SMS cost (₹)</label><input data-k="sms.spend" type="number" min="0" step="0.01"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span class="rule" style="background:#E8A317"></span>Push notifications</h2>
+      <div class="hint">From your push tool (PushOwl, OneSignal…).</div>
+      <div class="grid">
+        <div><label>Sent</label><input data-k="push.sent" type="number" min="0" step="1"></div>
+        <div><label>Open rate (%)</label><input data-k="push.open_rate" type="number" min="0" max="100" step="0.01"></div>
+        <div><label>Click rate (%)</label><input data-k="push.click_rate" type="number" min="0" max="100" step="0.01"></div>
+        <div><label>Revenue (₹)</label><input data-k="push.revenue" type="number" min="0" step="0.01"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span class="rule" style="background:#6D4AFF"></span>Marketplaces</h2>
+      <div class="hint">One row per marketplace or quick-commerce app (Amazon, Flipkart, Myntra, Blinkit…). Ad cost is what was spent on that marketplace’s own ads.</div>
+      <div id="mps"></div>
+      <button type="button" class="btn" onclick="addMp()">+ Add marketplace</button>
+    </div>
+
+    <div class="card">
+      <h2><span class="rule" style="background:#0E9F8E"></span>Offline stores and influencers</h2>
+      <div class="hint">Leave blank if the brand doesn’t sell offline or run influencer work.</div>
+      <div class="grid">
+        <div><label>Offline orders</label><input data-k="offline.orders" type="number" min="0" step="1"></div>
+        <div><label>Offline revenue (₹)</label><input data-k="offline.revenue" type="number" min="0" step="0.01"></div>
+      </div>
+      <div class="grid" style="margin-top:12px">
+        <div><label>Creators worked with</label><input data-k="influencer.creators" type="number" min="0" step="1"></div>
+        <div><label>Posts / videos live</label><input data-k="influencer.posts" type="number" min="0" step="1"></div>
+        <div><label>Total reach</label><input data-k="influencer.reach" type="number" min="0" step="1"></div>
+        <div><label>Orders (codes / links)</label><input data-k="influencer.orders" type="number" min="0" step="1"></div>
+        <div><label>Revenue (₹)</label><input data-k="influencer.revenue" type="number" min="0" step="0.01"></div>
+        <div><label>Cost (₹)</label><input data-k="influencer.spend" type="number" min="0" step="0.01"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span class="rule" style="background:#0B1B33"></span>Work done this month</h2>
+      <div class="hint">The work that doesn’t show up in the ad accounts: shoots, new creatives, landing pages, offers, website fixes, launches. One line each, with a number where you have one, e.g. “Shot and edited 14 new video ads for the winter range”.</div>
+      <ul class="notes" id="notes" style="list-style:none"></ul>
+      <button type="button" class="btn" onclick="addNote()">+ Add a line</button>
+      <div style="margin-top:16px"><label>Focus for next month (optional)</label><textarea data-k="next_month_focus" maxlength="600" placeholder="e.g. Launch the festive collection, test two new audiences, start the loyalty email flow"></textarea></div>
+    </div>
+
+    <div class="card">
+      <div class="submit-bar">
+        <div class="name"><label>Your name</label><input id="who" maxlength="120" required placeholder="So the team knows who sent these"></div>
+        <button class="btn primary" type="submit" id="send">Send to Digifyce</button>
+      </div>
+    </div>
+  </form>
+  <footer>Confidential @ Digifyce</footer>
+</main>
+<script>
+const token = new URLSearchParams(location.search).get('t') || '';
+const api = (action, opts) => fetch(`/api/manual-input.php?action=${action}&t=${encodeURIComponent(token)}`, opts).then(r => r.json());
+const banner = (kind, text) => { const b = document.getElementById('banner'); b.className = 'banner ' + kind; b.textContent = text; };
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function addMp(m = {}) {
+  const row = document.createElement('div');
+  row.className = 'row-mp';
+  row.innerHTML = `<div><label>Marketplace</label><input class="mp-name" maxlength="40" value="${esc(m.name)}" placeholder="Amazon"></div>
+    <div><label>Orders</label><input class="mp-orders" type="number" min="0" step="1" value="${m.orders ?? ''}"></div>
+    <div><label>Revenue (₹)</label><input class="mp-revenue" type="number" min="0" step="0.01" value="${m.revenue ?? ''}"></div>
+    <div><label>Ad cost (₹)</label><input class="mp-spend" type="number" min="0" step="0.01" value="${m.spend ?? ''}"></div>
+    <button type="button" class="btn ghost" title="Remove" onclick="this.parentElement.remove()">Remove</button>`;
+  document.getElementById('mps').appendChild(row);
+}
+function addNote(text = '') {
+  const li = document.createElement('li');
+  li.innerHTML = `<input class="note" maxlength="200" value="${esc(text)}" placeholder="What was done, with a number if you have one"><button type="button" class="btn ghost" onclick="this.parentElement.remove()">Remove</button>`;
+  document.getElementById('notes').appendChild(li);
+}
+
+function fill(d) {
+  d = d || {};
+  document.querySelectorAll('[data-k]').forEach(el => {
+    const [a, b] = el.dataset.k.split('.');
+    const v = b ? (d[a] || {})[b] : d[a];
+    if (v != null && v !== '') el.value = v;
+  });
+  (d.marketplaces && d.marketplaces.length ? d.marketplaces : [{}]).forEach(addMp);
+  (d.work_notes && d.work_notes.length ? d.work_notes : ['', '', '']).forEach(addNote);
+}
+
+function collect() {
+  const d = { marketplaces: [], work_notes: [] };
+  document.querySelectorAll('[data-k]').forEach(el => {
+    const [a, b] = el.dataset.k.split('.');
+    if (!b) { d[a] = el.value; return; }
+    if (el.value === '') return;
+    (d[a] = d[a] || {})[b] = Number(el.value);
+  });
+  document.querySelectorAll('.row-mp').forEach(r => {
+    const name = r.querySelector('.mp-name').value.trim();
+    if (!name) return;
+    const n = c => r.querySelector(c).value === '' ? undefined : Number(r.querySelector(c).value);
+    d.marketplaces.push({ name, orders: n('.mp-orders'), revenue: n('.mp-revenue'), spend: n('.mp-spend') });
+  });
+  document.querySelectorAll('.note').forEach(i => { if (i.value.trim()) d.work_notes.push(i.value.trim()); });
+  return d;
+}
+
+api('form').then(r => {
+  if (!r.ok) { banner('warn', r.error || 'This link is not valid.'); document.getElementById('f').style.display = 'none'; return; }
+  document.getElementById('title').textContent = `${r.brand} · ${r.month_label}`;
+  document.title = `${r.brand} · ${r.month_label} numbers | Digifyce`;
+  fill(r.data);
+  if (r.submitted_name) document.getElementById('who').value = r.submitted_name;
+  if (r.expired) { banner('warn', 'This link has expired. Ask your Digifyce account manager for a new one.'); document.getElementById('send').disabled = true; }
+  else if (r.submitted_at) banner('ok', `Received from ${r.submitted_name}. You can still update the numbers and send again.`);
+}).catch(() => banner('warn', 'Could not load the form. Check your connection and refresh.'));
+
+document.getElementById('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('send');
+  btn.disabled = true; btn.textContent = 'Sending…';
+  try {
+    const r = await api('submit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: document.getElementById('who').value, data: collect() }) });
+    if (!r.ok) throw new Error(r.error || 'Could not send');
+    banner('ok', 'Thank you. Your numbers are with the Digifyce team and will appear in this month’s report.');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (err) {
+    banner('warn', err.message);
+  } finally {
+    btn.disabled = false; btn.textContent = 'Send to Digifyce';
+  }
+});
+</script>
+</body>
+</html>
