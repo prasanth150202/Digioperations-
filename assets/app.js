@@ -79,8 +79,21 @@ async function api(methodOrUrl, urlOrBody, body) {
   const r = await fetch(finalUrl, opts);
   if (r.status === 401) { window.location.href = './'; return null; }
   if (!r.ok) { 
-    const t = await r.json().catch(() => ({ error: 'Unknown server error' }));
-    throw new Error(t.error || 'Request failed');
+    // Say what actually went wrong: a JSON error from our API, or the host's own error page.
+    const raw = await r.text().catch(() => '');
+    let t = null; try { t = JSON.parse(raw); } catch (e) {}
+    if (t && t.error) throw new Error(t.error);
+    const why = {
+      500: 'the server hit an error (500)',
+      502: 'the server did not answer in time (502)',
+      503: 'the server was busy (503)',
+      504: 'the server took too long to answer (504)',
+      520: 'the server closed the connection (520)',
+      522: 'the server could not be reached (522)',
+      524: 'the server took over 100 seconds to answer (524)'
+    }[r.status] || `the server replied with error ${r.status}`;
+    const hint = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+    throw new Error(`${why}${hint && !/^<!doctype|cloudflare/i.test(raw.slice(0, 200)) ? ` — ${hint}` : ''}. Try again in a minute`);
   }
   let text = '';
   try {
