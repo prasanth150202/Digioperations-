@@ -161,3 +161,23 @@ INSERT IGNORE INTO `users` (`id`,`name`,`email`,`password`,`role`,`pages`,`brand
    '["dashboard","strategy","pricing","budget","admin"]',
    '*',
    1);
+
+-- Shopify expiring offline tokens: one refresh token per brand (rotated on every pull) and the OAuth state.
+-- Also created on first use by api/shopify_auth.php.
+CREATE TABLE IF NOT EXISTS `shopify_tokens` (
+  `brand_id`           VARCHAR(36)  NOT NULL PRIMARY KEY,
+  `shop`               VARCHAR(255) NOT NULL DEFAULT '',
+  `client_id`          VARCHAR(255) NOT NULL DEFAULT '',
+  `refresh_token`      TEXT         NULL,
+  `refresh_expires_at` DATETIME     NULL,
+  `scope`              VARCHAR(500) NOT NULL DEFAULT '',
+  `connected_at`       DATETIME     NULL,
+  `connected_via`      VARCHAR(20)  NOT NULL DEFAULT '',
+  `last_refresh_at`    DATETIME     NULL,
+  `last_error`         TEXT         NULL,
+  `oauth_state`        VARCHAR(64)  NULL,
+  `oauth_state_at`     DATETIME     NULL,
+  `updated_at`         DATETIME     NOT NULL DEFAULT NOW() ON UPDATE NOW(),
+  KEY `idx_st_state` (`oauth_state`),
+  CONSTRAINT `fk_st_brand` FOREIGN KEY (`brand_id`) REFERENCES `brands`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

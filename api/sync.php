@@ -133,12 +133,13 @@ if ($action === 'test_connections') {
             $t = shopifyClientCredentialsToken((string)$int['shopify_subdomain'], $typedId, $typedSecret);
             $shopifyTok = $t['token'] ?? ''; $shopifyTokErr = $t['error'] ?? '';
             if ($shopifyTok !== '') $shopifyTokNote = ' – client ID and secret work; a new token is generated on every pull';
-        } elseif ($formMode !== 'client_credentials' && !$isMasked($typedTok)) {
+        } elseif (!in_array($formMode, ['client_credentials', 'oauth'], true) && !$isMasked($typedTok)) {
             $shopifyTok = $typedTok;
         } else {
             $t = shopifyAccessToken($brand['id']);
             $shopifyTok = $t['token'] ?? ''; $shopifyTokErr = $t['error'] ?? '';
             if ($shopifyTok !== '' && ($t['mode'] ?? '') === 'client_credentials') $shopifyTokNote = ' – new token generated from the client ID and secret';
+            elseif ($shopifyTok !== '' && ($t['mode'] ?? '') === 'oauth') $shopifyTokNote = ' – new expiring token generated from the refresh token';
         }
     }
     $metaTok = trim($int['meta_access_token'] ?? '');
@@ -289,6 +290,7 @@ if ($action === 'test_connections') {
     }
     if ($shopifyTokErr !== '') $res['shopify'] = 'Failed (' . $shopifyTokErr . ')';
     elseif (($res['shopify'] ?? '') === 'Connected' && $shopifyTokNote !== '') $res['shopify'] .= $shopifyTokNote;
+    if (stripos($res['shopify'] ?? '', 'Non-expiring access tokens') !== false) $res['shopify'] = 'Failed (Shopify no longer accepts this permanent token: apps created since 1 Dec 2026 must use expiring tokens. Enter the app\'s client ID and secret and click "Convert to expiring token", or switch to "Install link" and click "Connect store".)';
     curl_multi_close($mh);
 
     // Collapse the per-account meta_0/meta_1/... results (added above so every configured

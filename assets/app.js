@@ -7440,9 +7440,9 @@ async function editBrandIntegrations(slug) {
   document.getElementById('int-shopify-token').value = int.shopify_access_token ? '••••••••••••••••' : '';
   document.getElementById('int-shopify-client-id').value = int.shopify_client_id || '';
   document.getElementById('int-shopify-client-secret').value = int.shopify_client_secret ? '••••••••••••••••' : '';
-  // Brands already connected with an access token stay on it; everyone else starts on client ID + secret.
+  // Brands already connected stay as they are; new ones start on the install link (expiring tokens).
   document.getElementById('int-shopify-auth-mode').value = int.shopify_auth_mode
-    || (int.shopify_client_id ? 'client_credentials' : (int.shopify_access_token ? 'token' : 'client_credentials'));
+    || (int.shopify_client_id ? 'client_credentials' : (int.shopify_access_token ? 'token' : 'oauth'));
   const tokState = document.getElementById('int-shopify-token-state');
   // A new token is requested from Shopify every time it is needed; this shows how the last request went.
   const when = (iso) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -7479,9 +7479,75 @@ async function editBrandIntegrations(slug) {
 }
 
 function toggleShopifyAuthMode() {
-  const cc = document.getElementById('int-shopify-auth-mode').value === 'client_credentials';
-  document.getElementById('shopify-auth-cc').style.display = cc ? 'block' : 'none';
-  document.getElementById('shopify-auth-token').style.display = cc ? 'none' : 'block';
+  const mode = document.getElementById('int-shopify-auth-mode').value;
+  // Client ID and secret show in every mode: in token mode they are only needed to convert the token.
+  document.getElementById('shopify-auth-token').style.display = mode === 'token' ? 'block' : 'none';
+  document.getElementById('shopify-oauth-box').style.display = mode === 'oauth' ? 'block' : 'none';
+  document.getElementById('shopify-cc-help').style.display = mode === 'client_credentials' ? 'block' : 'none';
+  document.getElementById('int-shopify-token-state').style.display = mode === 'client_credentials' ? 'block' : 'none';
+  document.getElementById('shopify-cred-note').textContent = mode === 'token' ? '(only needed to convert the token to an expiring one)' : '';
+  if (mode === 'oauth') loadShopifyOauthStatus();
+}
+
+async function loadShopifyOauthStatus() {
+  const el = document.getElementById('int-shopify-oauth-state');
+  if (!_editBrandSlug) return;
+  try {
+    const s = await api('/api/shopify-oauth.php?action=status&brand=' + encodeURIComponent(_editBrandSlug));
+    if (!s) return;
+    document.querySelectorAll('.shopify-redirect-uri').forEach(c => { c.textContent = s.redirect_uri; });
+    const when = (d) => d ? new Date(d.replace(' ', 'T')).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    if (!s.connected) {
+      el.textContent = 'Not connected yet. Save the client ID and secret, then click "Connect store" or send the brand the install link.';
+      el.style.color = 'var(--mid)';
+    } else if (!s.matches_settings) {
+      el.textContent = 'The store or client ID changed after connecting. Click "Connect store" again.';
+      el.style.color = 'var(--red, #c2410c)';
+    } else if (s.last_error) {
+      el.textContent = 'Connected ' + when(s.connected_at) + ', but the last renewal failed: ' + s.last_error;
+      el.style.color = 'var(--red, #c2410c)';
+    } else {
+      el.textContent = 'Connected ' + when(s.connected_at) + (s.connected_via === 'migrated' ? ' (converted from an access token)' : '')
+        + '. Last renewed ' + when(s.last_refresh_at) + '; the refresh token is good until ' + when(s.refresh_expires_at) + ' and is renewed on every pull.';
+      el.style.color = 'var(--green, #15803d)';
+    }
+  } catch (e) {
+    el.textContent = 'Could not check the connection: ' + e.message;
+    el.style.color = 'var(--red, #c2410c)';
+  }
+}
+
+// Unsaved changes are saved first, so the connection uses the client ID and secret on screen.
+async function saveBrandIfDirty() {
+  if (!_editBrandDirty) return true;
+  await submitEditBrand();
+  return !_editBrandDirty;
+}
+
+async function connectShopifyStore() {
+  if (!_editBrandSlug) return;
+  const win = window.open('about:blank', '_blank'); // opened now, before awaiting, so it isn't blocked as a pop-up
+  if (!(await saveBrandIfDirty())) { if (win) win.close(); return; }
+  const url = '/api/shopify-oauth.php?action=start&brand=' + encodeURIComponent(_editBrandSlug);
+  if (win) win.location.href = url; else window.location.href = url;
+  showToast('Approve the app in the Shopify tab, then come back and check the connection.', 'success');
+}
+
+async function convertShopifyToken() {
+  if (!_editBrandSlug) return;
+  if (!confirm('Convert this brand\'s access token to an expiring token?\n\nShopify will permanently stop accepting the old shpat_ token (anything else using it will stop working). From then on we renew the token on every pull.')) return;
+  if (!(await saveBrandIfDirty())) return;
+  try {
+    await api('/api/shopify-oauth.php?action=convert', 'POST', { brand: _editBrandSlug });
+    showToast('Converted: this brand now uses an expiring token, renewed on every pull.', 'success');
+    document.getElementById('int-shopify-auth-mode').value = 'oauth';
+    document.getElementById('int-shopify-token').value = '';
+    toggleShopifyAuthMode();
+    const fresh = await api('/api/brands');
+    if (fresh) allBrands = fresh;
+  } catch (e) {
+    alert('Could not convert the token: ' + e.message);
+  }
 }
 
 function setIntegrationTab(tab) {

@@ -14,7 +14,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
-<script src="assets/app.js?v=62"></script>
+<script src="assets/app.js?v=63"></script>
 </head>
 <body>
 <div class="shell">
@@ -1877,13 +1877,14 @@
         <div class="field" style="margin-bottom:10px">
           <label>How we connect to this store</label>
           <select id="int-shopify-auth-mode" onchange="toggleShopifyAuthMode()">
-            <option value="client_credentials">Client ID and secret (new Dev Dashboard app &mdash; a new token is generated on every pull)</option>
+            <option value="oauth">Install link &mdash; app in Digifyce's Dev Dashboard (expiring token, renewed on every pull)</option>
+            <option value="client_credentials">Client ID and secret only &mdash; app in the brand's own Dev Dashboard (same Shopify organization)</option>
             <option value="token">Access token (older app made in the Shopify admin)</option>
           </select>
         </div>
         <div id="shopify-auth-cc">
           <div class="field" style="margin-bottom:10px">
-            <label>Client ID</label>
+            <label>Client ID <span id="shopify-cred-note" style="font-weight:400;color:var(--mid)"></span></label>
             <input id="int-shopify-client-id" placeholder="From the app's Settings page in the Dev Dashboard" autocomplete="off">
           </div>
           <div class="field" style="margin-bottom:10px">
@@ -1891,7 +1892,23 @@
             <input type="password" id="int-shopify-client-secret" placeholder="Paste the client secret" autocomplete="new-password">
           </div>
           <div id="int-shopify-token-state" style="font-size:11.5px;color:var(--mid);margin-bottom:8px"></div>
-          <details style="font-size:11.5px;color:var(--mid);line-height:1.55">
+          <div id="shopify-oauth-box" style="display:none">
+            <div id="int-shopify-oauth-state" style="font-size:11.5px;color:var(--mid);margin-bottom:8px">Checking connection&hellip;</div>
+            <button type="button" class="btn sm" onclick="connectShopifyStore()" style="margin-bottom:10px">Connect store</button>
+            <details style="font-size:11.5px;color:var(--mid);line-height:1.55">
+              <summary style="cursor:pointer;font-weight:700;color:var(--dark)">One-time setup of the app in Digifyce's Dev Dashboard</summary>
+              <ol style="margin:6px 0 0 18px;padding:0">
+                <li>In <b>dev.shopify.com</b> (Digifyce's organization), create an app for this brand, e.g. "Digifyce &ndash; Brand name".</li>
+                <li>Create a version: Admin API scopes <code>read_orders</code>, <code>read_all_orders</code>, <code>read_customers</code>, <code>read_products</code>, <code>read_reports</code>; set <b>App URL</b> and <b>Allowed redirection URL</b> both to <code class="shopify-redirect-uri">&hellip;</code>; leave it non-embedded. Release it.</li>
+                <li>Under <b>IP allowlist</b>, add our server's outgoing IP address (Shopify requires this for apps installed on another organization's store).</li>
+                <li><b>Distribution &rarr; Custom distribution</b>: enter <code>store.myshopify.com</code>, click <b>Generate link</b> and send the install link to the brand's store owner.</li>
+                <li>Paste the app's <b>Client ID</b> and <b>Client secret</b> above and save.</li>
+                <li>When the brand installs the app, Shopify sends them here and the store connects by itself. If one of us has staff access to the store, clicking <b>Connect store</b> does the same.</li>
+              </ol>
+              <div style="margin-top:6px">Shopify gives a 1-hour access token and a 90-day refresh token. Every pull uses the client ID, secret and refresh token to get a new pair, so the connection stays alive as long as we pull at least every few weeks.</div>
+            </details>
+          </div>
+          <details id="shopify-cc-help" style="font-size:11.5px;color:var(--mid);line-height:1.55">
             <summary style="cursor:pointer;font-weight:700;color:var(--dark)">What the brand's team needs to do (send them this)</summary>
             <ol style="margin:6px 0 0 18px;padding:0">
               <li>Go to <b>dev.shopify.com</b> and sign in with the account that owns the store.</li>
@@ -1906,6 +1923,11 @@
         <div class="field" id="shopify-auth-token" style="display:none">
           <label>Admin API Access Token &mdash; starts with <code>shpat_</code> or <code>shpca_</code></label>
           <input type="password" id="int-shopify-token" placeholder="Paste token here (shpat_... or shpca_...)">
+          <details style="font-size:11.5px;color:var(--mid);line-height:1.55;margin-top:8px">
+            <summary style="cursor:pointer;font-weight:700;color:var(--dark)">Getting "Non-expiring access tokens are no longer accepted"?</summary>
+            <div style="margin-top:6px">Apps created on or after 1 Dec 2026 must use expiring tokens. Enter the client ID and secret of the app that issued this token above, save, then convert it. Shopify then permanently stops accepting the old <code>shpat_</code> token, and we renew the new one on every pull.</div>
+            <button type="button" class="btn sm" onclick="convertShopifyToken()" style="margin-top:6px">Convert to expiring token</button>
+          </details>
         </div>
       </div>
 
