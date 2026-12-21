@@ -4988,6 +4988,7 @@ async function initReportsPage() {
   document.getElementById('reports-list-view').style.display = 'block';
   document.getElementById('reports-create-view').style.display = 'none';
   document.getElementById('reports-detail-view').style.display = 'none';
+  hideReportPreview();
   
   // Initialize brand filter select
   const brandFilter = document.getElementById('reports-filter-brand');
@@ -5034,7 +5035,7 @@ function renderReportsListTable() {
   });
 
   if (filtered.length === 0) {
-    list.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--mid);padding:24px 0">No reports found matching the filters.</td></tr>`;
+    list.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--mid);padding:24px 0">No reports found matching the filters.</td></tr>`;
     return;
   }
 
@@ -5052,14 +5053,9 @@ function renderReportsListTable() {
         <td style="font-family:var(--fm);font-weight:700">${h.overall_roas}x</td>
         <td style="font-family:var(--fm)">${h.view_count} views</td>
         <td>
-          <div style="display:flex;align-items:center;gap:6px">
-            <input type="text" value="${shareUrl}" readonly style="width:160px;font-size:10px;padding:3px 6px;border:1px solid var(--border);border-radius:4px" onclick="this.select()">
-            <a href="${shareUrl}" target="_blank" class="btn sm" style="padding:4px 8px;text-decoration:none;display:inline-flex;align-items:center;gap:4px" title="Open client report in new tab">Open</a>
-          </div>
-        </td>
-        <td>
           <div style="display:flex;gap:4px">
-            <button class="btn sm" onclick="loadReportDetails('${h.id}')">View</button>
+            <button class="btn sm primary" onclick="loadReportDetails('${h.id}')" title="See and edit the report the client gets">Open</button>
+            <button class="btn sm" onclick="copyTextWithFeedback('${shareUrl}', this)" title="Copy the client link">Copy link</button>
             <button class="btn sm danger" onclick="deleteReport('${h.id}')">Delete</button>
           </div>
         </td>
@@ -5079,6 +5075,7 @@ function openCreateReport(prefill) {
   if (!activeBrand) return alert('Please select a brand first.');
   document.getElementById('reports-list-view').style.display = 'none';
   document.getElementById('reports-detail-view').style.display = 'none';
+  hideReportPreview();
   document.getElementById('reports-create-view').style.display = 'block';
   document.getElementById('reports-create-brand-meta').textContent = `${activeBrand.name} · Report Creator`;
 
@@ -5482,8 +5479,61 @@ function collectWeeklyManual(prefix = 'wk') {
 function reopenWeeklyBuilder() {
   if (!activeReportId) return;
   api(`/api/reports?action=view&id=${activeReportId}`)
-    .then(r => { if (r) openCreateReport(r); })
+    .then(r => {
+      if (!r) return;
+      // Build for the report's own brand, never whichever brand happens to be selected.
+      const b = allBrands.find(x => x.id === r.brand_id);
+      if (b && (!activeBrand || activeBrand.id !== b.id)) { activeBrand = b; updateBrandUI(); }
+      openCreateReport(r);
+    })
     .catch(e => alert('Could not load report inputs: ' + e.message));
+}
+
+// ── Weekly report page: the client report in a frame, in edit mode ──
+let _previewUrl = '';
+function showWeeklyReportPreview(r) {
+  ['reports-create-view', 'reports-list-view', 'reports-detail-view'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.style.display = 'none';
+  });
+  const view = document.getElementById('reports-preview-view');
+  view.style.display = 'block';
+  const fmt = d => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  document.getElementById('rep-preview-title').textContent = `${r.brand_name || 'Weekly'} · weekly report`;
+  document.getElementById('rep-preview-meta').textContent = `${fmt(r.period_start)} – ${fmt(r.period_end)} · ${(n => n + (n === 1 ? ' client view' : ' client views'))(parseInt(r.view_count) || 0)}`;
+  _previewUrl = `${window.location.origin}/report.html?token=${encodeURIComponent(r.unique_token)}`;
+  // The frame is screen-height and scrolls on its own, so the report's Save bar stays in view.
+  const frame = document.getElementById('rep-preview-frame');
+  frame.src = _previewUrl + '&edit=1&_=' + Date.now();   // fresh load, never a cached copy
+  window.scrollTo(0, 0);
+  view.scrollIntoView({ block: 'start' });   // the main area may scroll on its own, not the window
+}
+
+function hideReportPreview() {
+  const view = document.getElementById('reports-preview-view');
+  if (!view) return;
+  view.style.display = 'none';
+  const frame = document.getElementById('rep-preview-frame');
+  if (frame) frame.removeAttribute('src');
+}
+
+function openPreviewInNewTab() {
+  if (_previewUrl) window.open(_previewUrl + '&edit=1', '_blank');
+}
+
+function copyPreviewLink(btn) {
+  if (_previewUrl) copyTextWithFeedback(_previewUrl, btn);
+}
+
+function copyTextWithFeedback(text, btn) {
+  const done = () => {
+    if (btn) { const t = btn.textContent; btn.textContent = '✓ Copied'; setTimeout(() => { btn.textContent = t; }, 1800); }
+    showToast('Client link copied', 'success');
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done, () => window.prompt('Copy the client link:', text));
+  } else {
+    window.prompt('Copy the client link:', text);
+  }
 }
 
 async function submitGenerateReport() {
@@ -5533,8 +5583,10 @@ async function loadReportDetails(reportId) {
   try {
     const r = await api(`/api/reports?action=view&id=${reportId}`);
     if (!r) return;
-    
+
     activeReportId = reportId;
+    // Weekly reports have one view: the client report itself, editable in place.
+    if ((r.report_type || 'weekly') === 'weekly') return showWeeklyReportPreview(r);
     document.getElementById('reports-create-view').style.display = 'none';
     document.getElementById('reports-list-view').style.display = 'none';
     document.getElementById('reports-detail-view').style.display = 'block';

@@ -31,8 +31,11 @@ if (!$report) {
     json_err('Report data not found', 404);
 }
 
-// 2. Increment view count
-dbRun('UPDATE report_links SET view_count = view_count + 1, last_viewed = NOW() WHERE unique_token = ?', [$token]);
+// 2. Increment view count — clients only. Staff signed in to the platform (previewing or
+// editing the report) are not counted, so "views" means the client actually opened it.
+if (empty($_SESSION['user_id'])) {
+    dbRun('UPDATE report_links SET view_count = view_count + 1, last_viewed = NOW() WHERE unique_token = ?', [$token]);
+}
 
 // 3. Render output
 $report['report_data'] = json_decode($report['report_data'] ?? '{}', true);

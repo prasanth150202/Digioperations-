@@ -14,7 +14,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
-<script src="assets/app.js?v=56"></script>
+<script src="assets/app.js?v=59"></script>
 </head>
 <body>
 <div class="shell">
@@ -607,7 +607,6 @@
                   <th>Total Revenue</th>
                   <th>ROAS</th>
                   <th>Views</th>
-                  <th>Shared Link</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -697,7 +696,28 @@
         </div>
       </div>
 
-      <!-- 3. REPORT DETAILS DASHBOARD VIEW -->
+      <!-- 3a. WEEKLY REPORT: the client report itself, editable in place. This is the only
+           view of a weekly report, so the team edits exactly what the client will see. -->
+      <div id="reports-preview-view" style="display:none">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:12px">
+          <div style="display:flex;align-items:center;gap:14px">
+            <button class="calc-back" onclick="backToReportsList()">&#8592; Back</button>
+            <div>
+              <div id="rep-preview-title" style="font-size:19px;font-weight:800;letter-spacing:-0.3px;color:var(--dark)">Weekly report</div>
+              <div id="rep-preview-meta" style="font-size:12px;color:var(--mid);margin-top:3px"></div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn sm" onclick="reopenWeeklyBuilder()" style="font-weight:700">&#9998; Edit numbers</button>
+            <button class="btn sm" onclick="openPreviewInNewTab()" style="font-weight:700">Open in new tab</button>
+            <button class="btn sm primary" onclick="copyPreviewLink(this)" style="font-weight:700">&#128279; Copy client link</button>
+          </div>
+        </div>
+        <div style="font-size:12px;color:var(--mid);margin-bottom:10px">This is exactly what the client sees. Click any highlight or next step to change it, then press <strong>Save</strong> in the dark bar. Use <strong>Download PDF</strong> on the report for a PDF.</div>
+        <iframe id="rep-preview-frame" title="Client report" style="width:100%;height:calc(100vh - 150px);min-height:560px;border:1px solid var(--border);border-radius:14px;background:#EEF1F6;display:block"></iframe>
+      </div>
+
+      <!-- 3. REPORT DETAILS DASHBOARD VIEW (non-weekly reports only) -->
       <div id="reports-detail-view" style="display:none">
 
         <!-- Header bar -->
