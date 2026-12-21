@@ -48,6 +48,14 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; color: var(--ink); }
 .grid { display: grid; gap: 12px; }
 .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.g5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.tile .split { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 11px; margin: 0 0 3px; }
+.tile .split span { white-space: nowrap; }
+.tile .split span::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; vertical-align: 1px; }
+.tile .split .sb { color: var(--ink); }
+.tile .split .sb::before { background: #0b57d0; }
+.tile .split .sa { color: var(--muted); }
+.tile .split .sa::before { background: #e37400; }
 .tile { background: var(--tile); border-radius: 10px; padding: 12px 14px; }
 .tile .l { font-size: 12px; color: var(--muted); }
 .tile .v { font-size: 22px; font-weight: 700; color: var(--ink); margin: 2px 0; }
@@ -105,7 +113,7 @@ th:first-child, td:first-child { text-align: left; }
 
 @media (max-width: 720px) {
   .page { margin: 0; border-radius: 0; border: 0; padding: 20px 16px; }
-  .g3, .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .g3, .g4, .g5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .notes { grid-template-columns: 1fr; }
   .top { flex-direction: column; }
   .hide-sm { display: none; }
@@ -276,11 +284,27 @@ th:first-child, td:first-child { text-align: left; }
       const fourth = sCu > 0
         ? tile('Customers', count(sCu), change(sCu, psCu))
         : tile('Avg order value', inr(ratio(sRev, sOr)), change(ratio(sRev, sOr), ratio(psRev, psOr)));
+      // New customers = first-time buyers + new people who left their details at checkout and didn't buy.
+      const known = v => v !== undefined && v !== null && v !== '';
+      let newCustTile = '';
+      if (known(site.customers_acquired) || known(site.abandoned_new)) {
+        const nb = n(site.customers_acquired), na = n(site.abandoned_new), hasAb = known(site.abandoned_new);
+        const total = nb + (hasAb ? na : 0);
+        const pBoth = known(psite.abandoned_new);
+        // Compare like with like: if last week has no abandoned count, compare buyers only.
+        const cmpNow = hasAb && pBoth ? total : nb;
+        const cmpPrev = n(psite.customers_acquired) + (hasAb && pBoth ? n(psite.abandoned_new) : 0);
+        const ch = known(psite.customers_acquired) || pBoth ? change(cmpNow, cmpPrev) : '<span class="flat">No previous week</span>';
+        const split = hasAb
+          ? '<div class="split"><span class="sb">' + count(nb) + ' bought</span><span class="sa">' + count(na) + ' left at checkout</span></div>'
+          : '<div class="split"><span class="sb">' + count(nb) + ' first-time buyers</span></div>';
+        newCustTile = '<div class="tile"><div class="l">New customers</div><div class="v">' + count(total) + '</div>' + split + '<div class="c">' + ch + '</div></div>';
+      }
       html += '<div class="sec"><div class="sec-head"><span class="sec-title">Website sales</span><span class="pill">Source: ' + (custom ? 'Website' : 'Shopify') + '</span></div>' +
-        '<div class="grid g4">' +
+        '<div class="grid ' + (newCustTile ? 'g5' : 'g4') + '">' +
         tile('Website sales', inrShort(sRev), change(sRev, psRev)) +
         tile('Orders', count(sOr), change(sOr, psOr)) +
-        fourth +
+        fourth + newCustTile +
         tile('Overall ROAS', ads.spend > 0 ? fmtRoas(mer) : '–', ads.spend > 0
           ? (psRev > 0 && !pads.spend ? '<span class="flat">No ads last week</span>' : change(mer, pmer))
           : '<span class="flat">No ad spend</span>') +

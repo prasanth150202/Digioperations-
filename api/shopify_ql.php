@@ -146,3 +146,113 @@ function shopifyDailySalesFromOrders(array $placed, array $changed, string $star
     ksort($days);
     return array_map(fn($v) => round($v, 2), $days);
 }
+
+/**
+ * New people who entered their details at checkout in the range but did not order: Shopify's
+ * abandoned checkouts with an email or phone, one per person, leaving out anyone who placed an
+ * order in the range (they are counted as buyers) and anyone whose first-ever order is before the
+ * range (they are not new). Returns an int, or null when Shopify would not give the data.
+ */
+function shopifyNewAbandoned(string $sub, string $token, string $start, string $end): ?int {
+    $get = function (string $url) use ($token): ?array {
+        $all = [];
+        while ($url) {
+            $ch = curl_init($url);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, ["X-Shopify-Access-Token: {$token}"]);
+            $head = '';
+            curl_setopt($ch, CURLOPT_HEADERFUNCTION, function ($c, $h) use (&$head) { $head .= $h; return strlen($h); });
+            $resp = curl_exec($ch);
+            $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($status !== 200) return null;
+            $json = json_decode((string)$resp, true) ?: [];
+            $all = array_merge($all, $json['checkouts'] ?? $json['orders'] ?? []);
+            $url = preg_match('/<([^>]+)>;\s*rel="next"/', $head, $m) ? $m[1] : null;
+        }
+        return $all;
+    };
+    $range = "created_at_min={$start}T00:00:00%2B05:30&created_at_max={$end}T23:59:59%2B05:30&limit=250";
+    $base = "https://{$sub}.myshopify.com/admin/api/2025-01";
+    $checkouts = $get("{$base}/checkouts.json?{$range}&fields=id,created_at,completed_at,email,phone,customer,billing_address,shipping_address");
+    if ($checkouts === null) return null;
+    $orders = $get("{$base}/orders.json?status=any&{$range}&fields=id,email,phone,customer");
+    if ($orders === null) return null;
+
+    $people = shopifyAbandonedPeople($checkouts, $orders);
+
+    // Drop people who had ordered before the range (not new). Guests with no customer record have
+    // no order history to check and count as new.
+    $ids = array_values(array_filter(array_map(fn($p) => $p['customer_id'], $people)));
+    $firstOrderAt = [];
+    foreach (array_chunk($ids, 100) as $chunk) {
+        $ch = curl_init("{$base}/graphql.json");
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ["X-Shopify-Access-Token: {$token}", "Content-Type: application/json"]);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode([
+            'query' => 'query($ids:[ID!]!){ nodes(ids:$ids){ ... on Customer { legacyResourceId orders(first:1, sortKey:CREATED_AT){ nodes{ createdAt } } } } }',
+            'variables' => ['ids' => array_map(fn($c) => "gid://shopify/Customer/{$c}", $chunk)],
+        ]));
+        $gql = json_decode((string)curl_exec($ch), true);
+        curl_close($ch);
+        if (!empty($gql['errors']) || !isset($gql['data']['nodes'])) return null;
+        foreach ($gql['data']['nodes'] as $n) {
+            if (empty($n['legacyResourceId'])) continue;
+            $firstOrderAt[(string)$n['legacyResourceId']] = $n['orders']['nodes'][0]['createdAt'] ?? null;
+        }
+    }
+    return shopifyCountNewAbandoned($people, $firstOrderAt, $start);
+}
+
+/** One entry per person who abandoned and did not order in the range: ['customer_id' => ?string]. */
+function shopifyAbandonedPeople(array $checkouts, array $orders): array {
+    $keys = function (array $x): array {
+        $k = [];
+        if (!empty($x['customer']['id'])) $k[] = 'c:' . $x['customer']['id'];
+        $email = strtolower(trim((string)($x['email'] ?? $x['customer']['email'] ?? '')));
+        if ($email !== '') $k[] = 'e:' . $email;
+        $phone = $x['phone'] ?? $x['customer']['phone'] ?? $x['billing_address']['phone'] ?? $x['shipping_address']['phone'] ?? '';
+        $digits = substr(preg_replace('/\D/', '', (string)$phone), -10);   // last 10 digits: +91 or not
+        if (strlen($digits) === 10) $k[] = 'p:' . $digits;
+        return $k;
+    };
+    $buyers = [];
+    foreach ($orders as $o) foreach ($keys($o) as $k) $buyers[$k] = true;
+
+    $people = [];   // person key => entry
+    $alias = [];    // any key => person key, so one person with several checkouts counts once
+    foreach ($checkouts as $c) {
+        if (!empty($c['completed_at'])) continue;
+        $ks = $keys($c);
+        if (!$ks) continue;                                        // no details entered
+        $bought = false;
+        foreach ($ks as $k) if (isset($buyers[$k])) $bought = true;
+        if ($bought) continue;
+        $pk = null;
+        foreach ($ks as $k) if (isset($alias[$k])) { $pk = $alias[$k]; break; }
+        if ($pk === null) { $pk = $ks[0]; $people[$pk] = ['customer_id' => null]; }
+        foreach ($ks as $k) $alias[$k] = $pk;
+        if (!empty($c['customer']['id'])) $people[$pk]['customer_id'] = (string)$c['customer']['id'];
+    }
+    return array_values($people);
+}
+
+/** Count the people whose first-ever order is not before the range start (or who never ordered). */
+function shopifyCountNewAbandoned(array $people, array $firstOrderAt, string $start): int {
+    $n = 0;
+    foreach ($people as $p) {
+        $first = $p['customer_id'] !== null ? ($firstOrderAt[$p['customer_id']] ?? null) : null;
+        if ($first !== null) {
+            // GraphQL gives UTC; the week runs on India time.
+            try { $day = (new DateTime((string)$first))->setTimezone(new DateTimeZone('Asia/Kolkata'))->format('Y-m-d'); }
+            catch (Throwable $e) { $day = substr((string)$first, 0, 10); }
+            if ($day < $start) continue;   // ordered before the range: returning, not new
+        }
+        $n++;
+    }
+    return $n;
+}

@@ -5248,8 +5248,12 @@ const WEEKLY_STORE_FIELDS = [
   ['revenue', 'Website sales (₹)'],
   ['conversions', 'Orders'],
   ['customers', 'Customers'],
+  ['customers_acquired', 'New customers (bought)'],
+  ['abandoned_new', 'New, left at checkout'],
   ['impressions', 'Sessions'],
 ];
+// Left out of the report when blank (blank = not known, which is not the same as 0).
+const WEEKLY_OPTIONAL_FIELDS = ['customers_acquired', 'abandoned_new'];
 
 function weeklyManualRowHtml(side, chName, vals) {
   vals = vals || {};
@@ -5388,8 +5392,11 @@ function applyWeeklyPulled(side, channels, prefix = 'wk') {
       row = container.lastElementChild;
     }
     row.querySelectorAll('.wk-f').forEach(inp => {
-      const v = parseFloat(m[inp.dataset.k]) || 0;
-      inp.value = v ? Math.round(v * 100) / 100 : '';
+      const raw = m[inp.dataset.k];
+      const v = parseFloat(raw) || 0;
+      // New-customer fields: a pulled 0 is a real 0; only "not available" stays blank.
+      const known = WEEKLY_OPTIONAL_FIELDS.includes(inp.dataset.k) && raw != null && raw !== '';
+      inp.value = v || known ? Math.round(v * 100) / 100 : '';
     });
     if (m.customers_acquired != null) row.dataset.newCust = parseInt(m.customers_acquired) || 0;
   });
@@ -5462,11 +5469,13 @@ function collectWeeklyManualSide(side, prefix = 'wk') {
     const rec = {};
     let any = false;
     row.querySelectorAll('.wk-f').forEach(inp => {
+      if (inp.value === '' && WEEKLY_OPTIONAL_FIELDS.includes(inp.dataset.k)) return;
       const v = parseFloat(inp.value) || 0;
       rec[inp.dataset.k] = v;
       if (v) any = true;
     });
-    if (row.dataset.newCust) rec.customers_acquired = parseInt(row.dataset.newCust) || 0;
+    // Ad rows carry new customers from the pull without an input box.
+    if (rec.customers_acquired === undefined && row.dataset.newCust) rec.customers_acquired = parseInt(row.dataset.newCust) || 0;
     if (ch && any) out[ch] = rec;
   });
   return out;

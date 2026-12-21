@@ -697,6 +697,10 @@ function statsFromManualChannels(array $chIn): array {
             'spend' => $sp, 'revenue' => $rev, 'conversions' => $conv,
             'customers_acquired' => $cust, 'customers' => $buyers, 'clicks' => $clk, 'impressions' => $imp,
         ];
+        // New people who entered details at checkout but didn't buy (website only; absent = unknown).
+        if (isset($data['abandoned_new']) && $data['abandoned_new'] !== '' && $data['abandoned_new'] !== null) {
+            $channels[$chName]['abandoned_new'] = (int)$data['abandoned_new'];
+        }
         $totals['spend'] += $sp;
         $totals['revenue'] += $rev;
         $totals['conversions'] += $conv;
@@ -751,6 +755,8 @@ if ($method === 'GET' && $action === 'range_stats') {
                 $qlCustomers = (int)($row['c'] ?? 0);
             }
             $out[$side]['channels']['shopify']['customers'] = $qlCustomers;
+            // New people who entered details at checkout but didn't buy (null if Shopify refused).
+            $out[$side]['channels']['shopify']['abandoned_new'] = $creds ? shopifyNewAbandoned($creds['sub'], $creds['token'], $s, $e) : null;
         }
     }
     json_out($out);
