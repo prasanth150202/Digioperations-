@@ -2,7 +2,7 @@
 // Work Log: roles, seed catalogue, tables and access rules. Loaded by config.php.
 // Tables are created once (settings.wl_schema holds the version), never dropped or altered destructively.
 
-const WL_SCHEMA_VERSION = '3';
+const WL_SCHEMA_VERSION = '4';
 
 // Job roles. `app` and `pages` are the defaults given to a new login; an admin can change them per person.
 // `scope`: whose logs the role may see besides its own and the people it reviews.
@@ -31,13 +31,13 @@ const WL_SERVICE_LINES = ['ecommerce'=>'E-commerce','leadgen'=>'Lead gen','marke
 
 /** Role => [category => 'default unit|other unit']; '*' = every role, '' = time only. */
 function wlSeedCatalogue(): array {
-    $video = ['Ad Videos'=>'Videos|Hook variants','Organic Videos'=>'Videos','Website Videos'=>'Videos','Rework'=>'Videos revised'];
+    $video = ['Ad Videos'=>'Videos|Hook variants','Organic Videos'=>'Videos','Website Videos'=>'Videos'];
     return [
         'growth_head'   => ['Strategy'=>'Plans','Commercial'=>'Decisions|Renewals','Client Management'=>'Issues resolved','Team Management'=>'Reviews|Actions','Review'=>'Reports|Business reviews'],
         'digital_lead'  => ['Research'=>'Analyses','Strategy'=>'Plans|Briefs','Client Management'=>'Requests resolved|Reviews','Task Management'=>'Milestones closed','Reporting'=>'Reports'],
         'executionist'  => ['Campaign Execution'=>'Campaigns|Ads','Optimisation'=>'Brand cycles','Testing'=>'Tests launched|Tests concluded','Analysis'=>'Analyses|Reports','Pod Management'=>'Blockers resolved|Plans'],
         'content'       => ['Research'=>'Analyses','Ideation'=>'Concepts','Copywriting'=>'Scripts|Copy sets|Calendars','Organic Social'=>'Posts|Conversations resolved','Creator Briefs'=>'Briefs','Quality Review'=>'Assets reviewed'],
-        'graphic'       => ['Ad Creatives'=>'Designs','Organic Creatives'=>'Designs','Website Design'=>'Banners|Pages','Product Images'=>'Images','Email & WhatsApp Creatives'=>'Designs','Packaging'=>'Packaging files','Branding'=>'Assets','Rework'=>'Designs revised'],
+        'graphic'       => ['Ad Creatives'=>'Designs','Organic Creatives'=>'Designs','Website Design'=>'Banners|Pages','Product Images'=>'Images','Email & WhatsApp Creatives'=>'Designs','Packaging'=>'Packaging files','Branding'=>'Assets'],
         'video'         => $video,
         'tech'          => ['Website'=>'Updates|Pages','CRO'=>'Tests|Improvements','Tracking'=>'Integrations|Checks','Retention'=>'Flows|Campaigns','Technical Support'=>'Issues resolved'],
         'creator_scout' => ['Research'=>'Qualified creators','Outreach'=>'Unique creators contacted','Onboarding'=>'Signed creators','Coordination'=>'Approved deliverables'],
@@ -86,6 +86,11 @@ function wlMigrate(PDO $pdo): void {
         $add('wl_logs', ['verdict'=>"VARCHAR(10) NOT NULL DEFAULT ''",'on_time'=>'TINYINT(1) NULL','approved_minutes'=>'INT NULL','review_note'=>"VARCHAR(300) NOT NULL DEFAULT ''"]);
         $add('wl_scorecards', ['stage'=>"VARCHAR(12) NOT NULL DEFAULT 'draft'",'evidence_json'=>'TEXT NULL','rated_by'=>"VARCHAR(255) NOT NULL DEFAULT ''",'checked_by'=>"VARCHAR(255) NOT NULL DEFAULT ''",'check_note'=>"VARCHAR(500) NOT NULL DEFAULT ''"]);
         $pdo->exec('ALTER TABLE wl_scorecards MODIFY period VARCHAR(10) NOT NULL');
+        // v4: every entry is new work, a variation or a redo, in any role. This replaces the separate Rework categories.
+        // redo_own is set by the lead: 1 = our mistake, 0 = client or brief change.
+        $add('wl_logs', ['kind'=>"VARCHAR(10) NOT NULL DEFAULT 'new'",'redo_own'=>'TINYINT(1) NULL']);
+        $pdo->exec("UPDATE wl_logs SET kind='redo' WHERE is_rework=1 AND kind='new'");
+        $pdo->exec('UPDATE wl_categories SET active=0 WHERE is_rework=1');
 
         $unit = $pdo->prepare('INSERT IGNORE INTO wl_units (id,label) VALUES (?,?)');
         $cat  = $pdo->prepare('INSERT IGNORE INTO wl_categories (id,job_role,name,time_only,is_rework,sort_order) VALUES (?,?,?,?,?,?)');
@@ -96,7 +101,7 @@ function wlMigrate(PDO $pdo): void {
             $i = $role === '*' ? 100 : 0;
             foreach ($cats as $name => $units) {
                 $cid = ($role === '*' ? 'shared' : $role) . '-' . wlSlug($name);
-                $cat->execute([$cid, $role, $name, $units === '' ? 1 : 0, $name === 'Rework' ? 1 : 0, $i++]);
+                $cat->execute([$cid, $role, $name, $units === '' ? 1 : 0, 0, $i++]);
                 foreach ($units === '' ? [] : explode('|', $units) as $n => $label) {
                     $unit->execute([wlSlug($label), $label]);
                     $cu->execute([$cid, wlSlug($label), $n]);

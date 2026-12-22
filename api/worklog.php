@@ -142,10 +142,12 @@ function wlEntry(array $user, array $p): array {
         if ($qty === false || $qty < 0 || $qty > 100000) json_err('Quantity must be a whole number, 0 or more', 422);
         if ($status === 'completed' && $qty === 0) json_err('Completed work needs a quantity. Use In progress if nothing is finished yet', 422);
     }
+    $kind = $cat['time_only'] ? 'new' : (string)($b['kind'] ?? 'new');
+    if (!in_array($kind, ['new','variation','redo'], true)) json_err('Choose New, Variation or Redo', 422);
     $url = trim((string)($b['evidence_url'] ?? ''));
     if ($url !== '' && (!preg_match('#^https?://#i', $url) || !filter_var($url, FILTER_VALIDATE_URL) || strlen($url) > 500)) json_err('The link must start with http:// or https://', 422);
     return ['context_type'=>$ctx,'brand_id'=>$brand['id'] ?? null,'brand_name'=>$brand['name'] ?? ($ctx === 'internal' ? 'Internal' : 'New Business'),
-        'category_id'=>$cat['id'],'category_name'=>$cat['name'],'is_rework'=>(int)$cat['is_rework'],'unit_id'=>$unit['id'] ?? null,'unit_label'=>$unit['label'] ?? '',
+        'category_id'=>$cat['id'],'category_name'=>$cat['name'],'kind'=>$kind,'is_rework'=>$kind === 'redo' ? 1 : 0,'unit_id'=>$unit['id'] ?? null,'unit_label'=>$unit['label'] ?? '',
         'description'=>$desc,'minutes'=>$min,'qty'=>$qty,'status'=>$status,'evidence_url'=>$url];
 }
 function wlCheckTotal(string $dayId, int $add, string $except = ''): void {
@@ -171,7 +173,7 @@ function wlStats(array $people, string $f, string $t, string $only = ''): array 
     $out = [];
     foreach ($people as $p) {
         $u = $p['user_id'];
-        $s = ['available'=>0,'logged'=>0,'client'=>0,'rework'=>0,'due_days'=>0,'submitted_days'=>0,'missing'=>[],'waiting'=>0,'returned_open'=>0,'offday'=>0,'by_client'=>[],'returns'=>(int)($returns[$u] ?? 0),'blocked'=>0,'completed'=>0,'output'=>[],'due_minutes'=>0,'approved_days'=>0,'accepted'=>0,'changes'=>0,'rejected'=>0,'on_time'=>0,'late'=>0,'trimmed'=>0,'helped'=>0];
+        $s = ['available'=>0,'logged'=>0,'client'=>0,'rework'=>0,'due_days'=>0,'submitted_days'=>0,'missing'=>[],'waiting'=>0,'returned_open'=>0,'offday'=>0,'by_client'=>[],'returns'=>(int)($returns[$u] ?? 0),'blocked'=>0,'completed'=>0,'output'=>[],'due_minutes'=>0,'approved_days'=>0,'accepted'=>0,'changes'=>0,'rejected'=>0,'on_time'=>0,'late'=>0,'trimmed'=>0,'helped'=>0,'variation'=>0,'redo_own'=>0,'credit'=>0]; $own = 0;
         $isOff = [];
         foreach (wlDays($f, min($t, $today)) as $d) {
             $day = $days[$u][$d] ?? null;
@@ -185,7 +187,13 @@ function wlStats(array $people, string $f, string $t, string $only = ''): array 
         }
         foreach ($logs[$u] ?? [] as $l) {
             $m = (int)($l['approved_minutes'] ?? $l['minutes']); $s['logged'] += $m; $s['trimmed'] += (int)$l['minutes'] - $m;
-            if (isset(['accepted'=>1,'changes'=>1,'rejected'=>1][$l['verdict']])) $s[$l['verdict']]++;
+            $redo = $l['kind'] === 'redo'; $mine = $redo && (int)$l['redo_own'] === 1;
+            // Quality is about getting it right the first time, so accepting a redo adds nothing.
+            if (!$redo && isset(['accepted'=>1,'changes'=>1,'rejected'=>1][$l['verdict']])) $s[$l['verdict']]++;
+            if ($mine) { $s['redo_own'] += $m; if ($l['status'] === 'completed') $own++; }
+            if ($l['kind'] === 'variation') $s['variation'] += $m;
+            // Targets are for new work: time on variations and client changes makes the target smaller.
+            if ($l['kind'] !== 'new' && !$mine && $l['verdict'] !== 'rejected') $s['credit'] += $m;
             if ($l['on_time'] !== null) $s[$l['on_time'] ? 'on_time' : 'late']++;
             if (($bp = wlBrandPods()[$l['brand_id'] ?? ''] ?? '') !== '' && $p['pod'] !== '' && $bp !== $p['pod']) $s['helped'] += $m; $s['by_client'][$l['brand_name']] = ($s['by_client'][$l['brand_name']] ?? 0) + $m;
             if (!empty($isOff[$l['work_date']])) $s['offday'] += $m;
@@ -195,10 +203,13 @@ function wlStats(array $people, string $f, string $t, string $only = ''): array 
             if ($l['status'] === 'completed') $s['completed']++;
             if ($l['unit_id'] && $l['verdict'] !== 'rejected') {
                 $k = $l['category_id'].'|'.$l['unit_id'];
-                $s['output'][$k] ??= ['key'=>$k,'category'=>$l['category_name'],'unit'=>$l['unit_label'],'qty'=>0,'minutes'=>0];
-                $s['output'][$k]['qty'] += (int)$l['qty']; $s['output'][$k]['minutes'] += $m;
+                $s['output'][$k] ??= ['key'=>$k,'category'=>$l['category_name'],'unit'=>$l['unit_label'],'qty'=>0,'minutes'=>0,'variations'=>0,'redos'=>0];
+                if ($l['kind'] === 'new') { $s['output'][$k]['qty'] += (int)$l['qty']; $s['output'][$k]['minutes'] += $m; }
+                else $s['output'][$k][$redo ? 'redos' : 'variations'] += (int)$l['qty'];
             }
         }
+        // A redo for our own mistake means an earlier piece was not right first time, unless the lead already marked it.
+        $fix = min($s['accepted'], max(0, $own - $s['changes'] - $s['rejected'])); $s['accepted'] -= $fix; $s['changes'] += $fix;
         $s['output'] = array_values($s['output']); arsort($s['by_client']); $s['by_client'] = (object)$s['by_client'];
         $out[$u] = $s;
     }
@@ -211,6 +222,13 @@ function wlRateOn(array $rates, string $uid, string $d): ?float {
 }
 function wlNeed(bool $ok): void { if (!$ok) json_err('Access denied', 403); }
 
+/** The person's latest pieces of work, so continuing or redoing one takes a tap instead of typing. */
+function wlRecent(string $uid, string $d): array {
+    $o = [];
+    foreach (dbAll('SELECT context_type,brand_id,brand_name,category_id,unit_id,description,status,kind FROM wl_logs WHERE user_id=? AND deleted_at IS NULL AND work_date BETWEEN ? AND ? ORDER BY work_date DESC,created_at DESC LIMIT 60', [$uid, date('Y-m-d', strtotime("$d -14 days")), $d]) as $l)
+        $o[$l['context_type'].$l['brand_id'].'|'.$l['category_id'].'|'.mb_strtolower($l['description'])] ??= $l;
+    return array_slice(array_values($o), 0, 6);
+}
 // ── Employee ─────────────────────────────────────────────────
 if ($method === 'GET' && $action === 'config') {
     $p = wlPerson($user['id']);
@@ -224,7 +242,7 @@ if ($method === 'GET' && $action === 'day') {
     $day = dbGet('SELECT * FROM wl_days WHERE user_id=? AND work_date=?', [$uid, $d]);
     $e = wlExpected($p, $d, wlOff($d, $d));
     json_out(['date'=>$d, 'user_id'=>$uid, 'name'=>dbGet('SELECT name FROM users WHERE id=?', [$uid])['name'] ?? '', 'day'=>$day, 'state'=>$day['state'] ?? 'draft', 'expected'=>$e && $day ? ((int)$day['expected_minutes'] ?: $e) : $e,
-        'pending'=>$uid === $user['id'] ? wlPending($p) : [],
+        'pending'=>$uid === $user['id'] ? wlPending($p) : [], 'recent'=>$uid === $user['id'] && wlEditable($day, $d) ? wlRecent($uid, $d) : [],
         'editable'=>$uid === $user['id'] && wlEditable($day, $d), 'can_review'=>wlCanReview($user, $uid),
         'on_leave'=>(bool)dbGet('SELECT id FROM wl_calendar WHERE off_date=? AND user_id=?', [$d, $uid]),
         'logs'=>$day ? dbAll('SELECT * FROM wl_logs WHERE day_id=? AND deleted_at IS NULL ORDER BY created_at', [$day['id']]) : [],
@@ -299,8 +317,12 @@ function wlApproveEntries(array $day, array $items): void {
         $m = filter_var($x['approved_minutes'] ?? null, FILTER_VALIDATE_INT); if ($m === false || $m < 0 || $m > 1440) json_err("Enter the approved time for $what", 422);
         $note = mb_substr(trim((string)($x['note'] ?? '')), 0, 300);
         if ($note === '' && (in_array($v, ['changes','rejected'], true) || $m !== (int)$l['minutes'])) json_err("Add a note for $what, so the person knows why", 422);
+        // The lead can correct the kind of work, and says why something was redone.
+        $k = (string)($x['kind'] ?? $l['kind']); $own = ['redo_client'=>0,'redo_own'=>1][$k] ?? null; if ($own !== null) $k = 'redo';
+        if (!in_array($k, ['new','variation','redo'], true)) json_err("Choose the type of work for $what", 422);
+        if ($k === 'redo' && $own === null) json_err("Choose why $what was redone", 422);
         $total += $m;
-        dbRun('UPDATE wl_logs SET verdict=?,on_time=?,approved_minutes=?,review_note=? WHERE id=?', [$v, $ot, $m, $note, $l['id']]);
+        dbRun('UPDATE wl_logs SET verdict=?,on_time=?,approved_minutes=?,review_note=?,kind=?,is_rework=?,redo_own=? WHERE id=?', [$v, $ot, $m, $note, $k, $k === 'redo' ? 1 : 0, $own, $l['id']]);
     }
     if ($total > 1440) json_err('A day cannot have more than 24 hours approved', 422);
 }
@@ -327,7 +349,7 @@ if ($method === 'POST' && $action === 'review') {
         if (!in_array($day['state'], $ok)) json_err('This day is already '.$day['state'], 409);
         $new = $act === 'review' ? 'reviewed' : 'returned';
         if ($act === 'review') wlApproveEntries($day, $items);
-        else dbRun("UPDATE wl_logs SET verdict='',on_time=NULL,approved_minutes=NULL,review_note='' WHERE day_id=?", [$day['id']]);
+        else dbRun("UPDATE wl_logs SET verdict='',on_time=NULL,approved_minutes=NULL,review_note='',redo_own=NULL WHERE day_id=?", [$day['id']]);
         dbRun('UPDATE wl_days SET state=?,reviewed_at=?,reviewed_by=? WHERE id=?', [$new, $act === 'review' ? wlNow() : null, $act === 'review' ? $user['id'] : null, $day['id']]);
         wlEvent($day, $user, $act, $reason, $new);
         auditLog($user['id'], $user['name'], 'WORKLOG_'.strtoupper($act), $p['user_id']." $d $reason");
@@ -367,14 +389,14 @@ if ($method === 'GET' && $action === 'clients') {
         if (!$l['brand_id'] && !isset($see[$l['user_id']])) continue;
         $k = $l['brand_id'] ?: $l['context_type'];
         if (!isset($out[$k])) {
-            $out[$k] = ['key'=>$k,'name'=>$l['brand_name'],'client'=>(bool)$l['brand_id'],'service_line'=>$b['service_line'] ?? ($b ? 'ecommerce' : ''),'pod'=>$b['pod'] ?? '','minutes'=>0,'rework'=>0,'people'=>[],'roles'=>[],'categories'=>[],'output'=>[],'weeks'=>[]];
+            $out[$k] = ['key'=>$k,'name'=>$l['brand_name'],'client'=>(bool)$l['brand_id'],'service_line'=>$b['service_line'] ?? ($b ? 'ecommerce' : ''),'pod'=>$b['pod'] ?? '','minutes'=>0,'rework'=>0,'redo_own'=>0,'variation'=>0,'people'=>[],'roles'=>[],'categories'=>[],'output'=>[],'weeks'=>[]];
             if ($perms['cost']) $out[$k] += ['cost'=>0.0,'uncosted'=>0,'retainer'=>isset($b['retainer']) ? round((float)$b['retainer'] * $months, 2) : null];
         }
-        $o = &$out[$k]; $m = (int)($l['approved_minutes'] ?? $l['minutes']); $o['minutes'] += $m; if ($l['is_rework']) $o['rework'] += $m;
+        $o = &$out[$k]; $m = (int)($l['approved_minutes'] ?? $l['minutes']); $o['minutes'] += $m; if ($l['kind'] === 'redo') { $o['rework'] += $m; if ((int)$l['redo_own'] === 1) $o['redo_own'] += $m; } if ($l['kind'] === 'variation') $o['variation'] += $m;
         $rl = WL_ROLES[$l['job_role']]['label'] ?? $l['job_role'];
         foreach (['people'=>$l['user_name'],'roles'=>$rl,'categories'=>$l['category_name']] as $g => $n) $o[$g][$n] = ($o[$g][$n] ?? 0) + $m;
         $wk = date('Y-m-d', strtotime($l['work_date'].' -'.((int)date('N', strtotime($l['work_date'])) - 1).' days')); $o['weeks'][$wk] = ($o['weeks'][$wk] ?? 0) + $m;
-        if ($l['unit_id'] && $l['verdict'] !== 'rejected') { $n = $l['category_name'].' · '.$l['unit_label']; $o['output'][$n] = ($o['output'][$n] ?? 0) + (int)$l['qty']; }
+        if ($l['unit_id'] && $l['verdict'] !== 'rejected') { $n = $l['category_name'].' · '.$l['unit_label'].(['variation'=>' (variations)','redo'=>' (redone)'][$l['kind']] ?? ''); $o['output'][$n] = ($o['output'][$n] ?? 0) + (int)$l['qty']; }
         if ($perms['cost']) { $r = wlRateOn($rates, $l['user_id'], $l['work_date']); if ($r === null) $o['uncosted'] += $m; else $o['cost'] += $m / 60 * $r; }
         unset($o);
     }
@@ -516,7 +538,7 @@ if ($action === 'category' && $method === 'POST') {
     $cid = ($role === '*' ? 'shared' : $role).'-'.wlSlug($name);
     if (strlen($cid) > 100) json_err('Name is too long', 422);
     foreach ($units as $x) if (wlSlug($x) === '' || strlen(wlSlug($x)) > 60) json_err('Check the unit names', 422);
-    dbRun('INSERT INTO wl_categories (id,job_role,name,time_only,is_rework,sort_order) VALUES (?,?,?,?,?,50) ON DUPLICATE KEY UPDATE name=VALUES(name),time_only=VALUES(time_only),is_rework=VALUES(is_rework),active=1', [$cid, $role, $name, $units ? 0 : 1, bodyGet('is_rework') ? 1 : 0]);
+    dbRun('INSERT INTO wl_categories (id,job_role,name,time_only,is_rework,sort_order) VALUES (?,?,?,?,0,50) ON DUPLICATE KEY UPDATE name=VALUES(name),time_only=VALUES(time_only),is_rework=0,active=1', [$cid, $role, $name, $units ? 0 : 1]);
     dbRun('DELETE FROM wl_category_units WHERE category_id=?', [$cid]);
     foreach ($units as $i => $x) { dbRun('INSERT IGNORE INTO wl_units (id,label) VALUES (?,?)', [wlSlug($x), $x]); dbRun('INSERT IGNORE INTO wl_category_units (category_id,unit_id,sort_order) VALUES (?,?,?)', [$cid, wlSlug($x), $i]); }
     json_out(['ok'=>true]);

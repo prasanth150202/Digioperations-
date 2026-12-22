@@ -96,7 +96,7 @@ function wlKpiValue(array $kpis): ?float {
 function wlOutputs(array $p, array $s): array {
     $week = count(array_filter(explode(',', getSetting('wl_workdays', '1,2,3,4,5,6')))) * (int)$p['daily_minutes']; $made = array_column($s['output'], null, 'key'); $o = [];
     foreach (wlTargetsFor($p) as $m => $t) if (str_starts_with($m, 'out:') && $week > 0) {
-        $k = substr($m, 4); $n = wlUnitNames()[$k] ?? null; if (!$n) continue; $e = $t * $s['due_minutes'] / $week;
+        $k = substr($m, 4); $n = wlUnitNames()[$k] ?? null; if (!$n) continue; $e = $t * max(0, $s['due_minutes'] - $s['credit']) / $week;
         $o[] = ['category'=>$n['category'],'unit'=>$n['unit'],'qty'=>(int)($made[$k]['qty'] ?? 0),'expected'=>round($e, 1)];
     }
     return $o;
@@ -151,7 +151,7 @@ function wlEvidence(array $people, string $f, string $t, string $pf, string $pt,
         if ($n = count($x['missing'])) $w[] = "$n day".($n > 1 ? 's' : '').' not submitted';
         if ($x['waiting']) $w[] = $x['waiting'].' day'.($x['waiting'] > 1 ? 's' : '').' waiting for approval';
         if ($y['blocked']) $w[] = $y['blocked'].' blocked';
-        if ($x['logged'] && $x['rework'] / $x['logged'] > .15) $w[] = round($x['rework'] / $x['logged'] * 100).'% rework';
+        if ($x['logged'] && $x['redo_own'] / $x['logged'] > .15) $w[] = round($x['redo_own'] / $x['logged'] * 100).'% of time fixing our mistakes';
         if ($a['quality']['status'] === 'below') $w[] = 'Low first-time acceptance';
         if ($a['output']['status'] === 'below' && !$x['waiting']) $w[] = 'Below output target';
         $l = wlLoad($y); if ($l !== null && $l > 1.1) $w[] = 'Overloaded: '.round($l * 100).'% of hours'; elseif ($l && $l < .6) $w[] = 'Only '.round($l * 100).'% of hours logged';
@@ -192,12 +192,12 @@ if ($method === 'GET' && $action === 'overview') {
         $m = array_values(array_filter($ev, fn($e) => $e['p']['job_role'] !== 'growth_head' && wlTeamOf($e['p']) === $name)); if (!$m) continue;
         $c = $cards["t:$name"] ?? null; $cl = wlTeamClients($name); $res = wlClientResults(array_keys($cl), $f, $t); $kp = json_decode($c['kpi_json'] ?? '', true) ?: [];
         $sum = fn($k, $w = 's') => array_sum(array_map(fn($e) => $e[$w][$k], $m)); $out = []; $by = [];
-        foreach ($m as $e) { foreach ($e['s']['output'] as $o) { $out[$o['key']] ??= ['qty'=>0,'minutes'=>0] + $o; $out[$o['key']]['qty'] += $o['qty']; $out[$o['key']]['minutes'] += $o['minutes']; } foreach ($e['s']['by_client'] as $n => $v) $by[$n] = ($by[$n] ?? 0) + $v; }
+        foreach ($m as $e) { foreach ($e['s']['output'] as $o) { $out[$o['key']] ??= ['qty'=>0,'minutes'=>0,'variations'=>0,'redos'=>0] + $o; $out[$o['key']]['variations'] += $o['variations']; $out[$o['key']]['redos'] += $o['redos']; $out[$o['key']]['qty'] += $o['qty']; $out[$o['key']]['minutes'] += $o['minutes']; } foreach ($e['s']['by_client'] as $n => $v) $by[$n] = ($by[$n] ?? 0) + $v; }
         arsort($by);
         $trows[] = ['subject'=>"t:$name",'name'=>$name,'people'=>count($m),'areas'=>wlTeamAreas($m, $res, $kp),'results'=>array_values($res),
             'kpi_names'=>array_map(fn($n) => ['name'=>"$n: result",'target'=>''], array_values(array_diff_key($cl, $res))),'can_rate'=>wlCanRate($user, "t:$name"),'card'=>wlCardFor($user, $c),
             'prev'=>['logged'=>array_sum(array_map(fn($e) => $e['prev']['logged'], $m))],'attention'=>count(array_filter($m, fn($e) => $e['flags'])),'output'=>array_values($out),'by_client'=>(object)$by,'submitted_minutes'=>$sum('logged', 'final')]
-            + array_combine($k = ['logged','available','client','rework','due_days','submitted_days','waiting','accepted','changes','rejected','on_time','late','helped','offday'], array_map($sum, $k));
+            + array_combine($k = ['logged','available','client','rework','redo_own','variation','due_days','submitted_days','waiting','accepted','changes','rejected','on_time','late','helped','offday'], array_map($sum, $k));
     }
     json_out(['from'=>$f,'to'=>$t,'type'=>$type,'period'=>$key,'done'=>$key !== '' && wlPeriodDone($f, $t),'teams'=>$trows,'people'=>$rows,'can_confirm'=>wlIsTop($user),'can_decide'=>$user['role'] === 'superadmin']);
 }
@@ -215,7 +215,7 @@ if ($method === 'GET' && $action === 'evaldetail') {
     wlNeed($perms['perf']); [$f, $t] = wlEvalRange(); $sub = (string)($_GET['subject'] ?? ''); wlNeed(wlCanOpen($user, $sub)); $x = substr($sub, 2);
     $person = str_starts_with($sub, 'u:'); $people = $person ? wlPeople([$x]) : array_values(array_filter(wlTeamPeople(), fn($p) => wlTeamOf($p) === $x)); if (!$people) json_err('Not found', 404);
     $hist = array_values(array_filter(array_map(fn($c) => wlCardFor($user, $c), dbAll('SELECT * FROM wl_scorecards WHERE subject=? ORDER BY updated_at DESC LIMIT 60', [$sub]))));
-    $work = $person ? dbAll("SELECT l.work_date,l.brand_name,l.category_name,l.unit_label,l.description,l.minutes,l.approved_minutes,l.qty,l.status,l.verdict,l.on_time,l.review_note,l.evidence_url,d.state FROM wl_logs l JOIN wl_days d ON d.id=l.day_id WHERE l.user_id=? AND l.deleted_at IS NULL AND d.state IN ('submitted','reviewed') AND l.work_date BETWEEN ? AND ? ORDER BY l.work_date DESC,l.created_at LIMIT 200", [$x, $f, $t]) : [];
+    $work = $person ? dbAll("SELECT l.work_date,l.brand_name,l.category_name,l.unit_label,l.description,l.minutes,l.approved_minutes,l.qty,l.status,l.kind,l.redo_own,l.verdict,l.on_time,l.review_note,l.evidence_url,d.state FROM wl_logs l JOIN wl_days d ON d.id=l.day_id WHERE l.user_id=? AND l.deleted_at IS NULL AND d.state IN ('submitted','reviewed') AND l.work_date BETWEEN ? AND ? ORDER BY l.work_date DESC,l.created_at LIMIT 200", [$x, $f, $t]) : [];
     json_out(['trend'=>wlTrend($people, $t),'history'=>$hist,'work'=>$work]);
 }
 
