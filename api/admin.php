@@ -56,13 +56,14 @@ if ($method === 'POST' && $action === 'users') {
     $pages  = bodyGet('pages', ['dashboard']);
     $brands = bodyGet('brands', '*');
     if (!$name || !$email || !$pass) json_err('Name, email and password required');
-    if (strlen($pass) < 6) json_err('Password must be at least 6 characters');
+    if (strlen($pass) < 8) json_err('Password must be at least 8 characters');
+    if (!in_array($role, ['user','manager','superadmin'], true)) json_err('Unknown access level');
     if (dbGet('SELECT id FROM users WHERE email=?', [$email])) json_err('Email already exists', 409);
     $uid   = uuid4();
     $hash  = password_hash($pass, PASSWORD_BCRYPT);
     $pagesJ  = is_array($pages)  ? json_encode($pages)  : $pages;
     $brandsJ = $brands === '*'   ? '*'                  : (is_array($brands) ? json_encode($brands) : $brands);
-    dbRun('INSERT INTO users (id,name,email,password,role,pages,brands) VALUES (?,?,?,?,?,?,?)', [$uid,$name,$email,$hash,$role,$pagesJ,$brandsJ]);
+    dbRun('INSERT INTO users (id,name,email,password,role,pages,brands,must_change_pw) VALUES (?,?,?,?,?,?,?,1)', [$uid,$name,$email,$hash,$role,$pagesJ,$brandsJ]);
     auditLog($user['id'], $user['name'], 'CREATE_USER', $name);
     json_out(['ok' => true, 'id' => $uid]);
 }
@@ -70,8 +71,36 @@ if ($method === 'POST' && $action === 'users') {
 // PUT /api/admin.php?action=users&id=X — update user
 if ($method === 'PUT' && $action === 'users' && $id) {
     $b = body();
+    $target = dbGet('SELECT * FROM users WHERE id=?', [$id]);
+    if (!$target) json_err('Not found', 404);
+    if ($id === $user['id'] && ((isset($b['active']) && !$b['active']) || (isset($b['role']) && $b['role'] !== 'superadmin'))) json_err('You cannot remove your own admin access');
+    if (isset($b['role']) && !in_array($b['role'], ['user','manager','superadmin'], true)) json_err('Unknown access level');
+    if (isset($b['name']) && trim($b['name']) === '') json_err('Name required');
+    if (isset($b['email'])) {
+        $b['email'] = strtolower(trim($b['email']));
+        if (!filter_var($b['email'], FILTER_VALIDATE_EMAIL)) json_err('Enter a valid email');
+        if (dbGet('SELECT id FROM users WHERE email=? AND id<>?', [$b['email'], $id])) json_err('Email already exists', 409);
+    }
+    $temp = null;
     try {
         dbRun('BEGIN');
+        if (isset($b['name']))  dbRun('UPDATE users SET name=? WHERE id=?', [trim($b['name']), $id]);
+        if (isset($b['email'])) dbRun('UPDATE users SET email=? WHERE id=?', [$b['email'], $id]);
+        if (isset($b['pages']) && is_array($b['pages'])) {
+            $pg = array_values(array_intersect(array_merge(WL_PAGES, ['admin']), $b['pages']));
+            dbRun('UPDATE users SET pages=? WHERE id=?', [json_encode($pg), $id]);
+            auditLog($user['id'], $user['name'], 'UPDATE_USER_PAGES', $id . ' ' . implode(',', $pg));
+        }
+        if (isset($b['brands'])) {
+            $br = $b['brands'] === '*' ? '*' : json_encode(array_values(array_filter((array)$b['brands'], 'is_string')));
+            dbRun('UPDATE users SET brands=? WHERE id=?', [$br, $id]);
+            auditLog($user['id'], $user['name'], 'UPDATE_USER_BRANDS', $id . ' ' . $br);
+        }
+        if (!empty($b['reset_password'])) {
+            $temp = wlTempPassword();
+            dbRun('UPDATE users SET password=?,must_change_pw=1,session_ver=session_ver+1 WHERE id=?', [password_hash($temp, PASSWORD_BCRYPT), $id]);
+            auditLog($user['id'], $user['name'], 'RESET_USER_PASSWORD', $id);
+        }
         if (isset($b['active'])) {
             dbRun('UPDATE users SET active=? WHERE id=?', [(int)$b['active'], $id]);
             auditLog($user['id'], $user['name'], 'UPDATE_USER_ACTIVE', $id . ' active=' . (int)$b['active']);
@@ -81,7 +110,7 @@ if ($method === 'PUT' && $action === 'users' && $id) {
             auditLog($user['id'], $user['name'], 'UPDATE_USER_ROLE', $id . ' role=' . $b['role']);
         }
         dbRun('COMMIT');
-        json_out(['ok' => true]);
+        json_out(['ok' => true] + ($temp ? ['temp_password' => $temp] : []));
     } catch (Throwable $e) {
         dbRun('ROLLBACK');
         json_err('Update failed');
@@ -91,7 +120,15 @@ if ($method === 'PUT' && $action === 'users' && $id) {
 // DELETE /api/admin.php?action=users&id=X — delete user
 if ($method === 'DELETE' && $action === 'users' && $id) {
     if ($id === $user['id']) json_err('Cannot delete yourself');
+    // Anyone with work logs is switched off instead, so client hours and history stay complete.
+    if (dbGet('SELECT id FROM wl_days WHERE user_id=? LIMIT 1', [$id])) {
+        dbRun('UPDATE users SET active=0,session_ver=session_ver+1 WHERE id=?', [$id]);
+        auditLog($user['id'], $user['name'], 'DEACTIVATE_USER', $id);
+        json_out(['ok' => true, 'deactivated' => true]);
+    }
+    dbRun('DELETE FROM wl_people WHERE user_id=?', [$id]);
     dbRun('DELETE FROM users WHERE id=?', [$id]);
+    auditLog($user['id'], $user['name'], 'DELETE_USER', $id);
     json_out(['ok' => true]);
 }
 

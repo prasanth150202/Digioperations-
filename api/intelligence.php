@@ -378,7 +378,7 @@ function runDeepResearch(string $brandName, string $brandUrl, callable $progress
                 $sources[] = [
                     'layer'   => 'Market Intelligence (Tavily)',
                     'label'   => '📊 ' . $q,
-                    'content' => $res['answer'] . "\n\n" . implode("\n", array_map(fn($r) => "• {$r['title']}: {$r['snippet'] ?? $r['content']}", array_slice($res['results'], 0, 4))),
+                    'content' => $res['answer'] . "\n\n" . implode("\n", array_map(fn($r) => "• {$r['title']}: " . ($r['snippet'] ?? $r['content'] ?? ''), array_slice($res['results'], 0, 4))),
                 ];
             }
         } else {

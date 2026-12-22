@@ -586,6 +586,7 @@ if ($method === 'GET' && $action === 'dashboard') {
         $allowed = is_array($user['brands']) ? $user['brands'] : json_decode($user['brands']??'[]',true);
         $brands = array_values(array_filter($brands, fn($b) => in_array($b['slug'],$allowed)));
     }
+    $brands = wlToolBrands($brands);
     
     // Get distinct months for the dropdown filter
     $availableMonths = dbAll('SELECT DISTINCT year, month, label FROM budget_months ORDER BY year DESC, month DESC');
@@ -635,6 +636,7 @@ if ($method === 'GET' && $action === 'brands') {
         $allowed = is_array($user['brands']) ? $user['brands'] : json_decode($user['brands']??'[]',true);
         $brands = array_values(array_filter($brands, fn($b) => in_array($b['slug'],$allowed)));
     }
+    $brands = wlToolBrands($brands);
     $result = [];
     foreach ($brands as $b) {
         $latest = dbGet('SELECT bm.id,bm.label,bm.year,bm.month,bm.total_days,bm.revenue_target,bm.channels, COUNT(bd.id) as days_entered, COALESCE(SUM(bd.meta_sales),0)+COALESCE(SUM(bd.google_sales),0)+COALESCE(SUM(bd.mp_sales),0)+COALESCE(SUM(bd.ret_sales),0) as total_sales FROM budget_months bm LEFT JOIN budget_days bd ON bd.month_id=bm.id WHERE bm.brand_id=? GROUP BY bm.id ORDER BY bm.year DESC,bm.month DESC LIMIT 1', [$b['id']]);

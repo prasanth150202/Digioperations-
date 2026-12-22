@@ -21,7 +21,7 @@ function obfuscateIntegrations(?string $json): ?string {
 // GET /api/brands.php — list all brands
 if ($method === 'GET' && !$id) {
     // Allow if user has access to at least one valid page
-    $allowedPages = ['dashboard', 'strategy', 'pricing', 'budget', 'reports', 'monthly_reports'];
+    $allowedPages = ['dashboard', 'strategy', 'pricing', 'budget', 'reports', 'monthly_reports', 'poa', 'worklog'];
     $hasAccess = false;
     foreach ($allowedPages as $ap) {
         if ($user['role'] === 'superadmin' || in_array($ap, $user['pages'])) {
@@ -38,6 +38,11 @@ if ($method === 'GET' && !$id) {
     if ($user['role'] !== 'superadmin' && $user['brands'] !== '*') {
         $allowed = is_array($user['brands']) ? $user['brands'] : [];
         $brands  = array_values(array_filter($brands, fn($b) => in_array($b['slug'], $allowed)));
+    }
+    $brands = wlToolBrands($brands);
+    // People who only log work need the client names, not the ad account and store settings.
+    if ($user['role'] !== 'superadmin' && !array_intersect(array_diff($allowedPages, ['poa', 'worklog', 'dashboard']), $user['pages'])) {
+        $brands = array_map(fn($b) => array_intersect_key($b, array_flip(['id', 'slug', 'name', 'industry', 'logo'])), $brands);
     }
     // Obfuscate sensitive credentials for all brands in GET list
     foreach ($brands as &$b) {
@@ -73,6 +78,7 @@ if ($method === 'POST') {
 // GET /api/brands.php?id=slug — get one brand
 if ($method === 'GET' && $id) {
     if (!canAccessBrand($user, $id)) json_err('Access denied', 403);
+    if ($user['role'] !== 'superadmin' && !array_intersect(['strategy', 'pricing', 'budget', 'reports', 'monthly_reports'], $user['pages'])) json_err('Access denied', 403);
     $brand = dbGet('SELECT * FROM brands WHERE slug=?', [$id]);
     if (!$brand) json_err('Not found', 404);
     $brand['memory_json'] = json_decode($brand['memory_json'] ?? '{}', true);
@@ -158,6 +164,7 @@ if ($method === 'DELETE' && $id) {
     if ($user['role'] !== 'superadmin') json_err('Only superadmin can delete brands', 403);
     $brand = dbGet('SELECT * FROM brands WHERE slug=?', [$id]);
     if (!$brand) json_err('Brand not found', 404);
+    if (dbGet('SELECT id FROM wl_logs WHERE brand_id=? LIMIT 1', [$brand['id']])) json_err('This client has work logs, so it cannot be deleted. Switch it off in Work Log Setup instead', 409);
     try {
         dbRun('BEGIN');
         dbRun('DELETE FROM budget_days WHERE month_id IN (SELECT id FROM budget_months WHERE brand_id=?)', [$brand['id']]);

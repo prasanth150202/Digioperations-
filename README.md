@@ -28,9 +28,7 @@ Deployment guide for cPanel shared hosting (PHP 8+)
 5. You should see all 8 tables created
 
 **Default login after import:**
-- Email: `admin@digifyce.in`
-- Password: `Admin@1234`
-- **Change this immediately after first login in Admin → User Management**
+- There is no built-in login. Create yours with `php tools/owner-login.php you@company.com "Your Name"`
 
 ---
 
@@ -83,7 +81,7 @@ platform/               ← your subdomain root
 
 ## Step 6 — Test
 1. Visit `https://platform.yourdomain.com`
-2. Login with `admin@digifyce.in` / `Admin@1234`
+2. Sign in with the login you created with `tools/owner-login.php`
 3. Go to Admin → Settings → add your Claude/ChatGPT API key
 4. Create your first brand
 

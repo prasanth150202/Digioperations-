@@ -17,6 +17,13 @@ const NAV = [
     { id:'reports',   label:'Weekly Reports',    icon:'description', sub:'Weekly summaries' },
     { id:'monthly_reports', label:'Monthly Reports', icon:'calendar_month', sub:'Widescreen monthly summaries' },
   ]},
+  { group:'Work Log', items:[
+    { id:'worklog',    label:'My Work',        icon:'schedule', sub:'My time and output' },
+    { id:'wl_team',    label:'Team',           icon:'groups', sub:'Review and capacity', wl:'team' },
+    { id:'wl_clients', label:'Clients',        icon:'work', sub:'Time per client', wl:'clients' },
+    { id:'wl_perf',    label:'Performance',    icon:'trending_up', sub:'Scorecards', wl:'perf' },
+    { id:'wl_setup',   label:'Work Log Setup', icon:'settings', sub:'People, clients, categories', wl:'setup' },
+  ]},
   { group:'Admin', adminOnly:true, items:[
     { id:'admin',     label:'User Management',   icon:'group', sub:'Users & permissions'      },
     { id:'activity',  label:'Activity Logs',     icon:'history', sub:'Team operations timeline' },
@@ -118,15 +125,19 @@ async function api(methodOrUrl, urlOrBody, body) {
   document.getElementById('sb-uname').textContent = CU.name;
   document.getElementById('sb-urole').textContent = CU.role;
 
+  if (CU.must_change_pw) { wlPassword(true); return; }
+
   // Load brands
-  const brands = await api('/api/brands');
+  const brands = await api('/api/brands').catch(() => null);
   if (brands) allBrands = brands;
+  // The brand switcher only matters to people who use the marketing tools.
+  if (!NAV[1].items.some(i => canOpen(i.id))) { const t = document.querySelector('.sb-top'); if (t) t.style.display = 'none'; }
 
   renderSidebar();
-  renderDashboard();
+  if (canOpen('dashboard')) renderDashboard().catch(e => showToast(e.message, 'error'));
   const _hashPage = window.location.hash.slice(1);
-  const _validPages = ['dashboard','strategy','consultant','pricing','catalog','budget','reports','monthly_reports','admin','activity'];
-  showPage(_validPages.includes(_hashPage) ? _hashPage : 'dashboard');
+  const _validPages = NAV.flatMap(g => g.items.map(i => i.id));
+  showPage(_validPages.includes(_hashPage) ? _hashPage : firstPage());
 
   // Show add product / new brand buttons for editors
   if (CU.role !== 'user') {
@@ -183,10 +194,22 @@ document.addEventListener('click', e => { if (!e.target.closest('.tb-user-wrap')
 document.addEventListener('keydown', e => { if (e.key === 'Escape') toggleUserMenu(null, false); });
 
 // ─── NAVIGATION ──────────────────────────────────────────────────────────────
+/** May this user open this page? The server checks the same rules on every request. */
+function canOpen(id) {
+  if (CU.role === 'superadmin') return true;
+  if (id === 'admin' || id === 'activity') return false;
+  const pages = Array.isArray(CU.pages) ? CU.pages : [];
+  const item = NAV.flatMap(g => g.items).find(i => i.id === id);
+  if (item && item.wl) return pages.includes('worklog') && !!(CU.wl && CU.wl[item.wl]);
+  if (id === 'dashboard') return pages.includes('dashboard') && pages.includes('budget'); // it shows Budget Tracker numbers
+  if (id === 'catalog') return pages.includes('pricing');
+  if (id === 'consultant') return pages.includes('strategy');
+  return pages.includes(id);
+}
+function firstPage() { return ['dashboard', 'worklog', ...NAV.flatMap(g => g.items.map(i => i.id))].find(canOpen) || 'worklog'; }
+
 function showPage(id) {
-  if ((id === 'admin' || id === 'activity') && CU.role !== 'superadmin' && CU.role !== 'manager') {
-    id = 'dashboard';
-  }
+  if (!canOpen(id)) id = firstPage();
   curPage = id;
   history.replaceState(null, '', '#' + id);
   // Close sidebar on mobile after clicking
@@ -207,7 +230,12 @@ function showPage(id) {
     reports: 'Weekly Report Generator',
     monthly_reports: 'Monthly Report Generator',
     admin: 'User Management',
-    activity: 'Activity Logs'
+    activity: 'Activity Logs',
+    worklog: 'My Work',
+    wl_team: 'Team',
+    wl_clients: 'Clients',
+    wl_perf: 'Performance',
+    wl_setup: 'Work Log Setup'
   };
   document.getElementById('tb-page-name').textContent = labels[id] || id;
   updateTopbarRight();
@@ -221,6 +249,11 @@ function showPage(id) {
   if (id === 'reports')  initReportsPage();
   if (id === 'monthly_reports') initMonthlyReportsPage();
   if (id === 'activity') initActivityPage();
+  if (id === 'worklog')    initWorklog();
+  if (id === 'wl_team')    initWlTeam();
+  if (id === 'wl_clients') initWlClients();
+  if (id === 'wl_perf')    initWlPerf();
+  if (id === 'wl_setup')   initWlSetup();
 }
 
 function toggleSidebar() {
@@ -230,15 +263,7 @@ function toggleSidebar() {
 function renderSidebar() {
   let html = '';
   NAV.forEach(g => {
-    if (g.adminOnly && CU.role !== 'superadmin' && CU.role !== 'manager') return;
-    const items = g.items.filter(i => {
-      if (CU.role === 'superadmin') return true;
-      if (i.id === 'poa') return true;
-      const pages = Array.isArray(CU.pages) ? CU.pages : [];
-      if (i.id === 'catalog' && pages.includes('pricing')) return true;
-      if (i.id === 'consultant' && pages.includes('strategy')) return true;
-      return pages.includes(i.id);
-    });
+    const items = g.items.filter(i => canOpen(i.id));
     if (!items.length) return;
     // Groups are told apart by a dashed rule rather than a heading.
     if (html) html += '<div class="sb-sep"></div>';
@@ -3041,7 +3066,8 @@ async function deleteAdminMonth(id) {
   }
 }
 
-function openAddUser() { document.getElementById('mo-add-user').style.display = 'flex'; }
+// Adding people lives in Work Log Setup: it sets the job role, pages and clients in one step.
+function openAddUser() { WL.stab = 'people'; showPage('wl_setup'); }
 
 async function submitAddUser() {
   const name  = document.getElementById('nu-name').value.trim();

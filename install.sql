@@ -150,17 +150,9 @@ INSERT IGNORE INTO `settings` (`key`, `value`, `updated_by`) VALUES
   ('anthropic_api_key','',                   'system'),
   ('openai_api_key',   '',                   'system');
 
--- ── First superadmin — CHANGE PASSWORD AFTER FIRST LOGIN ─────
--- Default password hash corresponds to an initial secure password.
-INSERT IGNORE INTO `users` (`id`,`name`,`email`,`password`,`role`,`pages`,`brands`,`active`) VALUES
-  ('00000000-0000-0000-0000-000000000001',
-   'Admin',
-   'admin@digifyce.in',
-   '$2y$10$0WX1wuSlPbFg65.ytq7SVuY.bdObZZqa9n3NOrgumjqlT7kd1EGt2',
-   'superadmin',
-   '["dashboard","strategy","pricing","budget","admin"]',
-   '*',
-   1);
+-- ── First superadmin ─────────────────────────────────────────
+-- There is no built-in login. Create yours from the project folder:
+--   php tools/owner-login.php you@company.com "Your Name"
 
 -- Shopify expiring offline tokens: one refresh token per brand (rotated on every pull) and the OAuth state.
 -- Also created on first use by api/shopify_auth.php.

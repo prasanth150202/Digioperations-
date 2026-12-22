@@ -1,5 +1,5 @@
 # Deny direct browser access to config.php inside api/ folder
-<FilesMatch "^config\.php$">
+<FilesMatch "^(config|worklog_schema)\.php$">
   Order Allow,Deny
   Deny from all
 </FilesMatch>

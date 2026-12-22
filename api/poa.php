@@ -5,6 +5,17 @@ require_once __DIR__ . '/ai.php';
 $user   = requireAuth();
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
+requirePage($user, 'poa');
+
+/** Stop here unless the user is assigned to this brand (looked up by id). */
+function poaNeedBrand(array $user, ?string $brandId): void {
+    $b = $brandId ? dbGet('SELECT slug FROM brands WHERE id=?', [$brandId]) : null;
+    if (!$b || !canAccessBrand($user, $b['slug'])) json_err('Access denied', 403);
+}
+// Every route that names a brand checks it here; the ones that load a saved POA by its id check below.
+foreach (array_merge([$_GET['brand_id'] ?? '', bodyGet('brand_id', '')], (array)bodyGet('brand_ids', [])) as $x) {
+    if ($x !== '' && $x !== null) poaNeedBrand($user, (string)$x);
+}
 
 // Default reference dropdown options extracted from template
 $DEFAULT_DROPDOWNS = [
@@ -159,6 +170,10 @@ if ($method === 'GET' && $action === 'list') {
         $params[] = $brandId;
     }
     $rows = dbAll("SELECT id, brand_id, brand_name, poa_month, status, created_by, created_at, updated_at FROM poa_generations $where ORDER BY poa_month DESC, created_at DESC", $params);
+    if ($user['role'] !== 'superadmin' && $user['brands'] !== '*') {
+        $mine = array_flip(array_column(array_filter(dbAll('SELECT id,slug FROM brands'), fn($b) => canAccessBrand($user, $b['slug'])), 'id'));
+        $rows = array_values(array_filter($rows, fn($r) => isset($mine[$r['brand_id']])));
+    }
     json_out(['ok' => true, 'list' => $rows]);
 }
 
@@ -185,6 +200,7 @@ if ($method === 'GET' && $action === 'load') {
     if (!$poa) {
         json_out(['ok' => true, 'empty' => true]);
     }
+    poaNeedBrand($user, $poa['brand_id']);
 
     json_out([
         'ok'                 => true,
@@ -507,6 +523,7 @@ if ($method === 'GET' && $action === 'export_xlsx') {
 
     $poa = dbGet("SELECT * FROM poa_generations WHERE id = ?", [$id]);
     if (!$poa) json_err("POA not found", 404);
+    poaNeedBrand($user, $poa['brand_id']);
 
     $brandName = $poa['brand_name'];
     $month     = $poa['poa_month'];

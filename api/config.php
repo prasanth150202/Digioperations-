@@ -61,6 +61,8 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+require_once __DIR__ . '/worklog_schema.php';
+
 // ── Database connection (PDO) ────────────────────────────────
 function db(bool $forceReconnect = false): PDO {
     static $pdo = null;
@@ -314,6 +316,9 @@ function db(bool $forceReconnect = false): PDO {
             }
         } catch (Throwable $migrationErr) {}
 
+        // Work Log tables, seed data and login columns (runs once per version)
+        wlMigrate($pdo);
+
         // Run self-cleaning retention policy to delete reports older than 12 weeks
         try {
             $pdo->exec("DELETE FROM reports WHERE created_at < DATE_SUB(NOW(), INTERVAL 12 WEEK)");
@@ -425,7 +430,8 @@ function bodyGet(string $key, mixed $default = null): mixed {
 function requireAuth(): array {
     if (empty($_SESSION['user_id'])) json_err('Unauthorized', 401);
     $u = dbGet('SELECT * FROM users WHERE id=? AND active=1', [$_SESSION['user_id']]);
-    if (!$u) { session_destroy(); json_err('Unauthorized', 401); }
+    if (!$u || (int)($_SESSION['ver'] ?? 0) !== (int)($u['session_ver'] ?? 0)) { session_destroy(); json_err('Unauthorized', 401); }
+    if (!empty($u['must_change_pw'])) json_err('Choose your own password first', 403);
     $u['pages']  = is_array($u['pages'])  ? $u['pages']  : json_decode($u['pages']  ?? '[]', true);
     $u['brands'] = $u['brands'] === '*'   ? '*'           : json_decode($u['brands'] ?? '[]', true);
     return $u;
@@ -440,6 +446,12 @@ function canAccessBrand(array $user, string $slug): bool {
     if ($user['brands'] === '*') return true;
     $brands = is_array($user['brands']) ? $user['brands'] : json_decode($user['brands'] ?? '[]', true);
     return in_array($slug, $brands);
+}
+/** A random one-time password; the person must replace it at first sign-in. */
+function wlTempPassword(): string {
+    $a = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'; $p = '';
+    for ($i = 0; $i < 12; $i++) $p .= $a[random_int(0, strlen($a) - 1)];
+    return $p;
 }
 function canManage(array $user): bool { return in_array($user['role'], ['superadmin','manager']); }
 
