@@ -155,17 +155,23 @@ function wlCheckTotal(string $dayId, int $add, string $except = ''): void {
 function wlPeople(array $ids): array {
     return dbAll('SELECT p.*,u.name,u.email,u.active,u.brands FROM wl_people p JOIN users u ON u.id=p.user_id WHERE p.user_id IN ('.wlIn($ids).') ORDER BY p.team,p.pod,u.name', $ids);
 }
-/** Time, capacity, compliance and output per person for a range. Today counts as due only once submitted. */
-function wlStats(array $people, string $f, string $t, bool $finalOnly = false): array {
+/** Which client belongs to which pod, by brand id. */
+function wlBrandPods(): array { static $b = null; return $b ??= array_column(dbAll("SELECT brand_id,pod FROM wl_clients WHERE pod<>''"), 'pod', 'brand_id'); }
+/**
+ * Time, capacity, compliance and output per person for a range. Today counts as due only once submitted.
+ * $only: '' = everything logged, 'final' = submitted or approved days, 'approved' = days the lead approved.
+ * Once approved, the lead's time replaces the logged time, and rejected work no longer counts as output.
+ */
+function wlStats(array $people, string $f, string $t, string $only = ''): array {
     $ids = array_column($people, 'user_id'); if (!$ids) return [];
     $today = wlToday(); $off = wlOff($f, $t); $in = wlIn($ids);
     $days = []; foreach (dbAll("SELECT * FROM wl_days WHERE work_date BETWEEN ? AND ? AND user_id IN ($in)", array_merge([$f,$t], $ids)) as $d) $days[$d['user_id']][$d['work_date']] = $d;
-    $logs = []; foreach (dbAll("SELECT l.*,d.state FROM wl_logs l JOIN wl_days d ON d.id=l.day_id WHERE l.deleted_at IS NULL AND l.work_date BETWEEN ? AND ? AND l.user_id IN ($in)" . ($finalOnly ? " AND d.state IN ('submitted','reviewed')" : ''), array_merge([$f,$t], $ids)) as $l) $logs[$l['user_id']][] = $l;
+    $logs = []; foreach (dbAll("SELECT l.*,d.state FROM wl_logs l JOIN wl_days d ON d.id=l.day_id WHERE l.deleted_at IS NULL AND l.work_date BETWEEN ? AND ? AND l.user_id IN ($in)" . ['' => '', 'final' => " AND d.state IN ('submitted','reviewed')", 'approved' => " AND d.state='reviewed'"][$only], array_merge([$f,$t], $ids)) as $l) $logs[$l['user_id']][] = $l;
     $returns = array_column(dbAll("SELECT d.user_id,COUNT(*) n FROM wl_reviews r JOIN wl_days d ON d.id=r.day_id WHERE r.action='return' AND d.work_date BETWEEN ? AND ? AND d.user_id IN ($in) GROUP BY d.user_id", array_merge([$f,$t], $ids)), 'n', 'user_id');
     $out = [];
     foreach ($people as $p) {
         $u = $p['user_id'];
-        $s = ['available'=>0,'logged'=>0,'client'=>0,'rework'=>0,'due_days'=>0,'submitted_days'=>0,'missing'=>[],'waiting'=>0,'returned_open'=>0,'offday'=>0,'by_client'=>[],'returns'=>(int)($returns[$u] ?? 0),'blocked'=>0,'completed'=>0,'output'=>[]];
+        $s = ['available'=>0,'logged'=>0,'client'=>0,'rework'=>0,'due_days'=>0,'submitted_days'=>0,'missing'=>[],'waiting'=>0,'returned_open'=>0,'offday'=>0,'by_client'=>[],'returns'=>(int)($returns[$u] ?? 0),'blocked'=>0,'completed'=>0,'output'=>[],'due_minutes'=>0,'approved_days'=>0,'accepted'=>0,'changes'=>0,'rejected'=>0,'on_time'=>0,'late'=>0,'trimmed'=>0,'helped'=>0];
         $isOff = [];
         foreach (wlDays($f, min($t, $today)) as $d) {
             $day = $days[$u][$d] ?? null;
@@ -174,16 +180,20 @@ function wlStats(array $people, string $f, string $t, bool $finalOnly = false): 
             $done = $day && in_array($day['state'], ['submitted','reviewed']);
             if ($day && $day['state'] === 'submitted') $s['waiting']++;
             if ($day && $day['state'] === 'returned') $s['returned_open']++;
-            if ($e && ($d < $today || $done)) { $s['due_days']++; if ($done) $s['submitted_days']++; else $s['missing'][] = $d; }
+            if ($day && $day['state'] === 'reviewed') $s['approved_days']++;
+            if ($e && ($d < $today || $done)) { $s['due_days']++; $s['due_minutes'] += $e; if ($done) $s['submitted_days']++; else $s['missing'][] = $d; }
         }
         foreach ($logs[$u] ?? [] as $l) {
-            $m = (int)$l['minutes']; $s['logged'] += $m; $s['by_client'][$l['brand_name']] = ($s['by_client'][$l['brand_name']] ?? 0) + $m;
+            $m = (int)($l['approved_minutes'] ?? $l['minutes']); $s['logged'] += $m; $s['trimmed'] += (int)$l['minutes'] - $m;
+            if (isset(['accepted'=>1,'changes'=>1,'rejected'=>1][$l['verdict']])) $s[$l['verdict']]++;
+            if ($l['on_time'] !== null) $s[$l['on_time'] ? 'on_time' : 'late']++;
+            if (($bp = wlBrandPods()[$l['brand_id'] ?? ''] ?? '') !== '' && $p['pod'] !== '' && $bp !== $p['pod']) $s['helped'] += $m; $s['by_client'][$l['brand_name']] = ($s['by_client'][$l['brand_name']] ?? 0) + $m;
             if (!empty($isOff[$l['work_date']])) $s['offday'] += $m;
             if ($l['context_type'] === 'client') $s['client'] += $m;
             if ($l['is_rework']) $s['rework'] += $m;
             if ($l['status'] === 'blocked') $s['blocked']++;
             if ($l['status'] === 'completed') $s['completed']++;
-            if ($l['unit_id']) {
+            if ($l['unit_id'] && $l['verdict'] !== 'rejected') {
                 $k = $l['category_id'].'|'.$l['unit_id'];
                 $s['output'][$k] ??= ['key'=>$k,'category'=>$l['category_name'],'unit'=>$l['unit_label'],'qty'=>0,'minutes'=>0];
                 $s['output'][$k]['qty'] += (int)$l['qty']; $s['output'][$k]['minutes'] += $m;
@@ -225,7 +235,7 @@ if ($method === 'GET' && $action === 'range') {
     wlNeed(in_array($uid, wlVisibleIds($user), true));
     $p = wlPeople([$uid]); if (!$p) json_err('No work profile', 404);
     $off = wlOff($f, $t); $m = [];
-    foreach (dbAll('SELECT d.work_date,d.state,COALESCE(SUM(l.minutes),0) minutes,COUNT(l.id) entries FROM wl_days d LEFT JOIN wl_logs l ON l.day_id=d.id AND l.deleted_at IS NULL WHERE d.user_id=? AND d.work_date BETWEEN ? AND ? GROUP BY d.id,d.work_date,d.state', [$uid,$f,$t]) as $r) $m[$r['work_date']] = $r;
+    foreach (dbAll('SELECT d.work_date,d.state,COALESCE(SUM(COALESCE(l.approved_minutes,l.minutes)),0) minutes,COUNT(l.id) entries FROM wl_days d LEFT JOIN wl_logs l ON l.day_id=d.id AND l.deleted_at IS NULL WHERE d.user_id=? AND d.work_date BETWEEN ? AND ? GROUP BY d.id,d.work_date,d.state', [$uid,$f,$t]) as $r) $m[$r['work_date']] = $r;
     $days = []; foreach (wlDays($f, $t) as $d) $days[] = ['date'=>$d,'expected'=>wlExpected($p[0], $d, $off),'minutes'=>(int)($m[$d]['minutes'] ?? 0),'entries'=>(int)($m[$d]['entries'] ?? 0),'state'=>$m[$d]['state'] ?? null];
     json_out(['days'=>$days, 'stats'=>wlStats($p, $f, $t)[$uid]]);
 }
@@ -277,6 +287,23 @@ if ($method === 'POST' && $action === 'submit') {
 }
 
 // ── Reviewer ─────────────────────────────────────────────────
+/** The lead checks every entry: was the work accepted, was it on time, and how much of the time is approved. */
+function wlApproveEntries(array $day, array $items): void {
+    $total = 0;
+    foreach (dbAll('SELECT * FROM wl_logs WHERE day_id=? AND deleted_at IS NULL FOR UPDATE', [$day['id']]) as $l) {
+        $x = $items[$l['id']] ?? null; $what = '"'.mb_substr($l['description'], 0, 40).'"';
+        if (!$x) json_err("Check $what before approving the day", 422);
+        $v = (string)($x['verdict'] ?? '');
+        if (!in_array($v, ['accepted','changes','rejected'], true) && !($v === '' && $l['status'] !== 'completed')) json_err("Choose a result for $what", 422);
+        $ot = $x['on_time'] ?? null; $ot = $ot === null || $ot === '' ? null : ((int)$ot ? 1 : 0);
+        $m = filter_var($x['approved_minutes'] ?? null, FILTER_VALIDATE_INT); if ($m === false || $m < 0 || $m > 1440) json_err("Enter the approved time for $what", 422);
+        $note = mb_substr(trim((string)($x['note'] ?? '')), 0, 300);
+        if ($note === '' && (in_array($v, ['changes','rejected'], true) || $m !== (int)$l['minutes'])) json_err("Add a note for $what, so the person knows why", 422);
+        $total += $m;
+        dbRun('UPDATE wl_logs SET verdict=?,on_time=?,approved_minutes=?,review_note=? WHERE id=?', [$v, $ot, $m, $note, $l['id']]);
+    }
+    if ($total > 1440) json_err('A day cannot have more than 24 hours approved', 422);
+}
 if ($method === 'POST' && $action === 'review') {
     $act = bodyGet('do', ''); $reason = mb_substr(trim((string)bodyGet('reason', '')), 0, 500);
     $uid = (string)bodyGet('user_id', ''); $d = wlDate(bodyGet('date'));
@@ -289,15 +316,18 @@ if ($method === 'POST' && $action === 'review') {
         json_out(['ok'=>true]);
     }
     if (!in_array($act, ['review','return','reopen'], true)) json_err('Unknown action', 422);
+    $items = array_column(array_filter((array)bodyGet('items', []), 'is_array'), null, 'id');
     if ($act !== 'review' && $reason === '') json_err('Give a reason', 422);
     if ($d > wlToday()) json_err('That date is in the future', 422);
     $p = wlPerson($uid); if (!$p) json_err('No work profile', 404);
-    json_out(wlTx(function () use ($p, $d, $act, $reason, $user) {
+    json_out(wlTx(function () use ($p, $d, $act, $reason, $user, $items) {
         $day = wlLockDay($p, $d);
         // reopen also unlocks a missed day whose edit window has passed
         $ok = ['review'=>['submitted'],'return'=>['submitted'],'reopen'=>['reviewed','submitted','draft']][$act];
         if (!in_array($day['state'], $ok)) json_err('This day is already '.$day['state'], 409);
         $new = $act === 'review' ? 'reviewed' : 'returned';
+        if ($act === 'review') wlApproveEntries($day, $items);
+        else dbRun("UPDATE wl_logs SET verdict='',on_time=NULL,approved_minutes=NULL,review_note='' WHERE day_id=?", [$day['id']]);
         dbRun('UPDATE wl_days SET state=?,reviewed_at=?,reviewed_by=? WHERE id=?', [$new, $act === 'review' ? wlNow() : null, $act === 'review' ? $user['id'] : null, $day['id']]);
         wlEvent($day, $user, $act, $reason, $new);
         auditLog($user['id'], $user['name'], 'WORKLOG_'.strtoupper($act), $p['user_id']." $d $reason");
@@ -309,8 +339,16 @@ if ($method === 'GET' && $action === 'team') {
     $people = array_values(array_filter(wlPeople(wlVisibleIds($user)), fn($p) => $p['active'] && $p['user_id'] !== $user['id']));
     $st = wlStats($people, $f, $t); $ids = array_column($people, 'user_id'); $in = wlIn($ids);
     $rows = array_map(fn($p) => ['user_id'=>$p['user_id'],'name'=>$p['name'],'job_role'=>$p['job_role'],'role_label'=>WL_ROLES[$p['job_role']]['label'] ?? $p['job_role'],'team'=>$p['team'],'pod'=>$p['pod'],'can_review'=>wlCanReview($user, $p['user_id'])] + $st[$p['user_id']], $people);
-    $queue = $ids ? dbAll("SELECT d.user_id,d.work_date,d.expected_minutes,u.name,COALESCE(SUM(l.minutes),0) minutes,COUNT(l.id) entries,COALESCE(SUM(l.status='blocked'),0) blocked FROM wl_days d JOIN users u ON u.id=d.user_id LEFT JOIN wl_logs l ON l.day_id=d.id AND l.deleted_at IS NULL WHERE d.state='submitted' AND d.user_id IN ($in) GROUP BY d.id,d.user_id,d.work_date,d.expected_minutes,u.name ORDER BY d.work_date LIMIT 300", $ids) : [];
-    $queue = array_values(array_filter($queue, fn($q) => wlCanReview($user, $q['user_id'])));
+    $queue = $ids ? dbAll("SELECT d.user_id,d.work_date,d.expected_minutes,d.submitted_at,u.name,COALESCE(SUM(l.minutes),0) minutes,COUNT(l.id) entries,COALESCE(SUM(l.status='blocked'),0) blocked FROM wl_days d JOIN users u ON u.id=d.user_id LEFT JOIN wl_logs l ON l.day_id=d.id AND l.deleted_at IS NULL WHERE d.state='submitted' AND d.user_id IN ($in) GROUP BY d.id,d.user_id,d.work_date,d.expected_minutes,d.submitted_at,u.name ORDER BY d.work_date LIMIT 300", $ids) : [];
+    // Your own people first. Days waiting more than 2 days, or with no active lead, move up to whoever is above.
+    $byId = array_column($people, null, 'user_id'); $me = wlPerson($user['id']); $late = gmdate('Y-m-d H:i:s', time() - 2 * 86400);
+    $active = array_flip(array_column(dbAll('SELECT id FROM users WHERE active=1'), 'id'));
+    foreach ($queue as &$q) {
+        $p = $byId[$q['user_id']]; $own = in_array($user['id'], [$p['reviewer_id'], $p['fallback_reviewer_id']], true) || wlInPodOf($me, $p);
+        $q['show'] = wlCanReview($user, $q['user_id']) && ($own || $q['submitted_at'] < $late || !isset($active[$p['reviewer_id'] ?? '']));
+        $q['escalated'] = !$own; unset($q['submitted_at']);
+    } unset($q);
+    $queue = array_values(array_filter($queue, fn($q) => $q['show']));
     $blocked = $ids ? dbAll("SELECT l.user_id,u.name,l.work_date,l.brand_name,l.category_name,l.description FROM wl_logs l JOIN users u ON u.id=l.user_id WHERE l.status='blocked' AND l.deleted_at IS NULL AND l.work_date BETWEEN ? AND ? AND l.user_id IN ($in) ORDER BY l.work_date DESC LIMIT 100", array_merge([$f,$t], $ids)) : [];
     json_out(['rows'=>$rows,'queue'=>$queue,'blocked'=>$blocked,'detected'=>wlDetectedList($f, $t)]);
 }
@@ -332,11 +370,11 @@ if ($method === 'GET' && $action === 'clients') {
             $out[$k] = ['key'=>$k,'name'=>$l['brand_name'],'client'=>(bool)$l['brand_id'],'service_line'=>$b['service_line'] ?? ($b ? 'ecommerce' : ''),'pod'=>$b['pod'] ?? '','minutes'=>0,'rework'=>0,'people'=>[],'roles'=>[],'categories'=>[],'output'=>[],'weeks'=>[]];
             if ($perms['cost']) $out[$k] += ['cost'=>0.0,'uncosted'=>0,'retainer'=>isset($b['retainer']) ? round((float)$b['retainer'] * $months, 2) : null];
         }
-        $o = &$out[$k]; $m = (int)$l['minutes']; $o['minutes'] += $m; if ($l['is_rework']) $o['rework'] += $m;
+        $o = &$out[$k]; $m = (int)($l['approved_minutes'] ?? $l['minutes']); $o['minutes'] += $m; if ($l['is_rework']) $o['rework'] += $m;
         $rl = WL_ROLES[$l['job_role']]['label'] ?? $l['job_role'];
         foreach (['people'=>$l['user_name'],'roles'=>$rl,'categories'=>$l['category_name']] as $g => $n) $o[$g][$n] = ($o[$g][$n] ?? 0) + $m;
         $wk = date('Y-m-d', strtotime($l['work_date'].' -'.((int)date('N', strtotime($l['work_date'])) - 1).' days')); $o['weeks'][$wk] = ($o['weeks'][$wk] ?? 0) + $m;
-        if ($l['unit_id']) { $n = $l['category_name'].' · '.$l['unit_label']; $o['output'][$n] = ($o['output'][$n] ?? 0) + (int)$l['qty']; }
+        if ($l['unit_id'] && $l['verdict'] !== 'rejected') { $n = $l['category_name'].' · '.$l['unit_label']; $o['output'][$n] = ($o['output'][$n] ?? 0) + (int)$l['qty']; }
         if ($perms['cost']) { $r = wlRateOn($rates, $l['user_id'], $l['work_date']); if ($r === null) $o['uncosted'] += $m; else $o['cost'] += $m / 60 * $r; }
         unset($o);
     }
@@ -345,58 +383,8 @@ if ($method === 'GET' && $action === 'clients') {
     json_out(['rows'=>$out,'cost'=>$perms['cost'],'final_only'=>$final]);
 }
 
-// ── Scorecards: evidence for incentives and raises, never an automatic pay figure ──
-function wlPeriod(string $m): array {
-    if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $m)) json_err('Invalid month', 422);
-    return [$m.'-01', date('Y-m-t', strtotime($m.'-01'))];
-}
-/** People whose scorecard $user may open: the ones they review; Growth Head: all delivery; superadmin: all. Never their own. */
-function wlCardIds(array $user): array {
-    $me = wlPerson($user['id']); $all = $user['role'] === 'superadmin' || ($me && $me['job_role'] === 'growth_head');
-    return array_values(array_filter(wlVisibleIds($user), fn($u) => $u !== $user['id'] && ($all || wlCanReview($user, $u))));
-}
-if ($method === 'GET' && $action === 'scorecards') {
-    wlNeed($perms['perf']); $month = $_GET['month'] ?? ''; [$f, $t] = wlPeriod($month);
-    $super = $user['role'] === 'superadmin';
-    $people = array_values(array_filter(wlPeople(wlCardIds($user)), fn($p) => $p['active'] && $p['job_role'] !== 'founder'));
-    // Role averages need everyone in the role, so they are computed on all people and returned only as an average.
-    $everyone = array_values(array_filter(wlPeople(array_column(dbAll('SELECT user_id FROM wl_people'), 'user_id')), fn($p) => $p['active']));
-    $now = wlStats($everyone, $f, $t, true);
-    $pf = date('Y-m-01', strtotime("$f -3 months")); $pt = date('Y-m-d', strtotime("$f -1 day"));
-    $before = wlStats($people, $pf, $pt, true);
-    $cards = []; foreach (dbAll('SELECT * FROM wl_scorecards WHERE period=?', [$month]) as $c) { $c['kpis'] = json_decode($c['kpi_json'], true) ?: []; unset($c['kpi_json']); if (!$super) unset($c['decision'], $c['decision_note']); $cards[$c['subject']] = $c; }
-    $rows = [];
-    foreach ($people as $p) {
-        $s = $now[$p['user_id']];
-        foreach ($s['output'] as &$o) {
-            $q = $n = 0; $peers = 0;
-            foreach ($everyone as $x) if ($x['job_role'] === $p['job_role'] && $x['user_id'] !== $p['user_id']) foreach ($now[$x['user_id']]['output'] as $y) if ($y['key'] === $o['key'] && $y['qty'] > 0) { $q += $y['qty']; $n += $y['minutes']; $peers++; }
-            $o['peers'] = $peers; $o['peer_qty'] = $peers ? round($q / $peers, 1) : null; $o['peer_mpu'] = $q ? round($n / $q) : null;
-            $o['mpu'] = $o['qty'] ? round($o['minutes'] / $o['qty']) : null; $o['past_mpu'] = null;
-            foreach ($before[$p['user_id']]['output'] as $y) if ($y['key'] === $o['key'] && $y['qty']) $o['past_mpu'] = round($y['minutes'] / $y['qty']);
-        } unset($o);
-        $rows[] = ['subject'=>'u:'.$p['user_id'],'name'=>$p['name'],'job_role'=>$p['job_role'],'role_label'=>WL_ROLES[$p['job_role']]['label'] ?? '','team'=>$p['team'],'pod'=>$p['pod'],'kpi_names'=>WL_ROLES[$p['job_role']]['kpis'] ?? [],
-            'brands'=>$p['brands'] === '*' ? '*' : (json_decode($p['brands'], true) ?: []),'can_edit'=>wlCanReview($user, $p['user_id'])] + $s + ['card'=>$cards['u:'.$p['user_id']] ?? null];
-    }
-    $me = wlPerson($user['id']);
-    json_out(['rows'=>$rows,'team_cards'=>array_filter($cards, fn($k) => !str_starts_with($k, 'u:'), ARRAY_FILTER_USE_KEY) ?: new stdClass(),'can_decide'=>$super,'can_team'=>$super || ($me && $me['job_role'] === 'growth_head')]);
-}
-if ($method === 'PUT' && $action === 'scorecard') {
-    wlNeed($perms['perf']); $month = (string)bodyGet('month', ''); wlPeriod($month); $sub = (string)bodyGet('subject', '');
-    $super = $user['role'] === 'superadmin'; $me = wlPerson($user['id']);
-    if (str_starts_with($sub, 'u:')) wlNeed(wlCanReview($user, substr($sub, 2)) && wlPerson(substr($sub, 2)));
-    else { wlNeed($super || ($me && $me['job_role'] === 'growth_head')); if (!preg_match('/^t:.{1,70}$/u', $sub)) json_err('Unknown team', 422); }
-    $rate = function (string $k) { $v = bodyGet($k); if ($v === null || $v === '') return null; $v = filter_var($v, FILTER_VALIDATE_INT); if (!$v || $v < 1 || $v > 5) json_err('Ratings go from 1 to 5', 422); return $v; };
-    $r = [$rate('quality'), $rate('results'), $rate('teamwork')];
-    $kpis = []; foreach (array_slice((array)bodyGet('kpis', []), 0, 12) as $k) if (is_array($k)) $kpis[] = ['name'=>mb_substr((string)($k['name'] ?? ''), 0, 80),'target'=>mb_substr((string)($k['target'] ?? ''), 0, 40),'actual'=>mb_substr((string)($k['actual'] ?? ''), 0, 40)];
-    $old = dbGet('SELECT * FROM wl_scorecards WHERE subject=? AND period=?', [$sub, $month]);
-    $dec = $old['decision'] ?? ''; $note = $old['decision_note'] ?? '';
-    if ($super) { $dec = (string)bodyGet('decision', ''); $note = mb_substr((string)bodyGet('decision_note', ''), 0, 2000); if (!in_array($dec, ['','incentive','raise','hold','support'], true)) json_err('Unknown decision', 422); }
-    dbRun('INSERT INTO wl_scorecards (id,subject,period,quality,results,teamwork,comments,kpi_json,decision,decision_note,updated_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE quality=VALUES(quality),results=VALUES(results),teamwork=VALUES(teamwork),comments=VALUES(comments),kpi_json=VALUES(kpi_json),decision=VALUES(decision),decision_note=VALUES(decision_note),updated_by=VALUES(updated_by),updated_at=VALUES(updated_at)',
-        [uuid4(), $sub, $month, ...$r, mb_substr((string)bodyGet('comments', ''), 0, 4000), json_encode($kpis, JSON_UNESCAPED_UNICODE), $dec, $note, $user['name'], wlNow()]);
-    auditLog($user['id'], $user['name'], 'WORKLOG_SCORECARD', "$sub $month");
-    json_out(['ok'=>true]);
-}
+// ── Performance: targets, evaluations and the approval chain ──
+require __DIR__ . '/worklog_eval.php';
 
 // ── Setup (superadmin) ───────────────────────────────────────
 wlNeed($perms['setup']);

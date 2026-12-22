@@ -2,7 +2,7 @@
 // Work Log: roles, seed catalogue, tables and access rules. Loaded by config.php.
 // Tables are created once (settings.wl_schema holds the version), never dropped or altered destructively.
 
-const WL_SCHEMA_VERSION = '2';
+const WL_SCHEMA_VERSION = '3';
 
 // Job roles. `app` and `pages` are the defaults given to a new login; an admin can change them per person.
 // `scope`: whose logs the role may see besides its own and the people it reviews.
@@ -10,7 +10,7 @@ const WL_ROLES = [
     'founder'        => ['label'=>'Founder',               'team'=>'Leadership',        'app'=>'superadmin','scope'=>'all',      'pages'=>['dashboard','strategy','poa','pricing','budget','reports','monthly_reports','admin','worklog'], 'kpis'=>[]],
     'growth_head'    => ['label'=>'Growth Head',           'team'=>'E-commerce Growth', 'app'=>'manager',   'scope'=>'delivery', 'pages'=>['dashboard','strategy','poa','pricing','budget','reports','monthly_reports','worklog'], 'kpis'=>['Revenue vs target (%)','Client retention (%)','Client satisfaction (1-10)','Team profitability (%)']],
     'digital_lead'   => ['label'=>'Digital Lead',          'team'=>'E-commerce Growth', 'app'=>'manager',   'scope'=>'pods',     'pages'=>['dashboard','strategy','poa','pricing','budget','reports','monthly_reports','worklog'], 'kpis'=>['Client satisfaction (1-10)','Approval turnaround (hours)','Client retention (%)']],
-    'executionist'   => ['label'=>'Executionist / Pod Lead','team'=>'E-commerce Growth','app'=>'user',      'scope'=>'self',     'pages'=>['dashboard','poa','budget','reports','monthly_reports','worklog'], 'kpis'=>['Budget pacing (within 5%)','CAC','Tests launched per week','On-time pod delivery (%)']],
+    'executionist'   => ['label'=>'Executionist / Pod Lead','team'=>'E-commerce Growth','app'=>'user',      'scope'=>'pod',     'pages'=>['dashboard','poa','budget','reports','monthly_reports','worklog'], 'kpis'=>['Budget pacing (within 5%)','CAC','Tests launched per week','On-time pod delivery (%)']],
     'content'        => ['label'=>'Content Strategist',    'team'=>'E-commerce Growth', 'app'=>'user',      'scope'=>'self',     'pages'=>['worklog'], 'kpis'=>['Calendar adherence (%)','Script win rate (%)','Revisions per brief']],
     'graphic'        => ['label'=>'Graphic Designer',      'team'=>'E-commerce Growth', 'app'=>'user',      'scope'=>'self',     'pages'=>['worklog'], 'kpis'=>['On-time delivery (%)','Revisions per asset','Static ad win rate (%)']],
     'video'          => ['label'=>'Video Editor',          'team'=>'E-commerce Growth', 'app'=>'user',      'scope'=>'self',     'pages'=>['worklog'], 'kpis'=>['On-time delivery (%)','Revisions per asset','Video ad win rate (%)']],
@@ -75,7 +75,17 @@ function wlMigrate(PDO $pdo): void {
             "wl_calendar (id VARCHAR(36) PRIMARY KEY, off_date DATE NOT NULL, user_id VARCHAR(36) NOT NULL DEFAULT '', label VARCHAR(120) NOT NULL DEFAULT '', UNIQUE KEY uq_wlcal (off_date,user_id))",
             "wl_costs (id VARCHAR(36) PRIMARY KEY, user_id VARCHAR(36) NOT NULL, effective_from DATE NOT NULL, hourly_cost DECIMAL(10,2) NOT NULL, UNIQUE KEY uq_wlcost (user_id,effective_from))",
             "wl_scorecards (id VARCHAR(36) PRIMARY KEY, subject VARCHAR(80) NOT NULL, period CHAR(7) NOT NULL, quality TINYINT NULL, results TINYINT NULL, teamwork TINYINT NULL, comments TEXT NOT NULL, kpi_json TEXT NOT NULL, decision VARCHAR(20) NOT NULL DEFAULT '', decision_note TEXT NOT NULL, updated_by VARCHAR(255) NOT NULL DEFAULT '', updated_at DATETIME NOT NULL, UNIQUE KEY uq_wls (subject,period))",
+            // Weekly targets. subject: r:<role> for everyone in a role, u:<user id> for one person. metric: out:<category>|<unit> or kpi:<name>
+            "wl_targets (subject VARCHAR(50) NOT NULL, metric VARCHAR(170) NOT NULL, target DECIMAL(14,2) NOT NULL, updated_by VARCHAR(255) NOT NULL DEFAULT '', updated_at DATETIME NOT NULL, PRIMARY KEY (subject,metric))",
         ] as $def) $pdo->exec("CREATE TABLE IF NOT EXISTS $def $t");
+        // v3: work and time approval per entry, weekly evaluations and the approval chain
+        $add = function (string $table, array $defs) use ($pdo) {
+            $have = $pdo->query("SHOW COLUMNS FROM $table")->fetchAll(PDO::FETCH_COLUMN);
+            foreach ($defs as $c => $d) if (!in_array($c, $have)) $pdo->exec("ALTER TABLE $table ADD COLUMN $c $d");
+        };
+        $add('wl_logs', ['verdict'=>"VARCHAR(10) NOT NULL DEFAULT ''",'on_time'=>'TINYINT(1) NULL','approved_minutes'=>'INT NULL','review_note'=>"VARCHAR(300) NOT NULL DEFAULT ''"]);
+        $add('wl_scorecards', ['stage'=>"VARCHAR(12) NOT NULL DEFAULT 'draft'",'evidence_json'=>'TEXT NULL','rated_by'=>"VARCHAR(255) NOT NULL DEFAULT ''",'checked_by'=>"VARCHAR(255) NOT NULL DEFAULT ''",'check_note'=>"VARCHAR(500) NOT NULL DEFAULT ''"]);
+        $pdo->exec('ALTER TABLE wl_scorecards MODIFY period VARCHAR(10) NOT NULL');
 
         $unit = $pdo->prepare('INSERT IGNORE INTO wl_units (id,label) VALUES (?,?)');
         $cat  = $pdo->prepare('INSERT IGNORE INTO wl_categories (id,job_role,name,time_only,is_rework,sort_order) VALUES (?,?,?,?,?,?)');
@@ -111,6 +121,10 @@ function wlMigrate(PDO $pdo): void {
 }
 
 // ── Access rules ─────────────────────────────────────────────
+/** Pod Leads look after everyone in their pod except other leads and management. */
+function wlInPodOf(?array $me, array $p): bool {
+    return $me && $me['job_role'] === 'executionist' && $me['pod'] !== '' && $p['pod'] === $me['pod'] && !in_array($p['job_role'], ['founder','growth_head','digital_lead','executionist'], true);
+}
 function wlPerson(string $uid): ?array { return dbGet('SELECT * FROM wl_people WHERE user_id=?', [$uid]); }
 
 /** User ids whose logs $user may read (always includes their own). */
@@ -123,15 +137,20 @@ function wlVisibleIds(array $user): array {
         if ($p['reviewer_id'] === $user['id'] || $p['fallback_reviewer_id'] === $user['id']
             || ($scope === 'all' && $p['job_role'] !== 'founder')
             || ($scope === 'delivery' && !in_array($p['job_role'], ['founder','sales']))
-            || ($scope === 'pods' && $p['pod'] !== '')) $ids[] = $p['user_id'];
+            || ($scope === 'pods' && $p['pod'] !== '' && !in_array($p['job_role'], ['founder','growth_head']))
+            || wlInPodOf($me, $p)) $ids[] = $p['user_id'];
     }
     return array_values(array_unique($ids));
 }
+/** Who may approve work and rate: the reviewer or backup, the person's Pod Lead, the Growth Head for delivery teams, and superadmins. */
 function wlCanReview(array $user, string $uid): bool {
     if ($uid === $user['id']) return false;
     if ($user['role'] === 'superadmin') return true;
     $p = wlPerson($uid);
-    return $p && in_array($user['id'], [$p['reviewer_id'], $p['fallback_reviewer_id']], true);
+    if (!$p) return false;
+    if (in_array($user['id'], [$p['reviewer_id'], $p['fallback_reviewer_id']], true)) return true;
+    $me = wlPerson($user['id']);
+    return wlInPodOf($me, $p) || ($me && $me['job_role'] === 'growth_head' && !in_array($p['job_role'], ['founder','growth_head','sales'], true));
 }
 function wlPerms(array $user): array {
     $super = $user['role'] === 'superadmin';
@@ -139,7 +158,7 @@ function wlPerms(array $user): array {
     $scope = $me ? (WL_ROLES[$me['job_role']]['scope'] ?? 'self') : 'self';
     $reviews = (bool)dbGet('SELECT user_id FROM wl_people WHERE reviewer_id=? OR fallback_reviewer_id=? LIMIT 1', [$user['id'], $user['id']]);
     return ['log'=>(bool)$me, 'team'=>$super || $reviews || $scope !== 'self', 'clients'=>$super || $scope !== 'self' || ($me && $me['job_role'] === 'executionist'),
-            'perf'=>$super || $reviews || $scope === 'delivery', 'setup'=>$super, 'cost'=>$super || ($me && $me['cost_access'])];
+            'perf'=>$super || $reviews || $scope !== 'self', 'setup'=>$super, 'cost'=>$super || ($me && $me['cost_access'])];
 }
 /** Slugs of clients that exist only for the Work Log; the marketing tools leave them out. */
 function wlHiddenSlugs(): array {

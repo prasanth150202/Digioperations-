@@ -19,9 +19,9 @@ const NAV = [
   ]},
   { group:'Work Log', items:[
     { id:'worklog',    label:'My Work',        icon:'schedule', sub:'My time and output' },
-    { id:'wl_team',    label:'Team',           icon:'groups', sub:'Review and capacity', wl:'team' },
+    { id:'wl_team',    label:'Team',           icon:'groups', sub:'Approve work and time', wl:'team' },
     { id:'wl_clients', label:'Clients',        icon:'work', sub:'Time per client', wl:'clients' },
-    { id:'wl_perf',    label:'Performance',    icon:'trending_up', sub:'Scorecards', wl:'perf' },
+    { id:'wl_perf',    label:'Performance',    icon:'trending_up', sub:'Teams and people', wl:'perf' },
     { id:'wl_setup',   label:'Work Log Setup', icon:'settings', sub:'People, clients, categories', wl:'setup' },
   ]},
   { group:'Admin', adminOnly:true, items:[
