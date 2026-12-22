@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Digifyce Platform — Ask for Access</title>
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{--blue:#0B57D0;--blue2:#0842A0;--red:#D93025;--dark:#1F1F1F;--body:#444746;--mid:#5E6368;--outline:#C4C7C5;--bg:#F0F4F9;
+  --fh:'Libre Franklin','Franklin Gothic Book','Franklin Gothic Medium','ITC Franklin Gothic',Arial,sans-serif}
+html,body{min-height:100%;font-family:var(--fh);background:var(--bg);color:var(--body);-webkit-font-smoothing:antialiased}
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.wrap > div{width:100%;max-width:448px}
+.card{width:100%;max-width:448px;background:#fff;border-radius:28px;padding:44px 40px 36px;animation:fadeUp .35s ease}
+.logo{display:flex;align-items:center;gap:10px;margin-bottom:28px}
+.logo-icon{width:44px;height:44px;object-fit:contain;display:block}
+.logo-text{font-size:22px;font-weight:500;color:var(--dark)}
+h1{font-size:32px;font-weight:400;color:var(--dark);margin-bottom:8px;letter-spacing:-.3px}
+.sub{font-size:16px;color:var(--body);margin-bottom:32px}
+.field{margin-bottom:20px}
+.field label{display:block;font-size:14px;font-weight:500;color:var(--body);margin-bottom:8px}
+.field input,.field select{width:100%;height:52px;padding:0 16px;background:#fff;border:1px solid var(--outline);border-radius:8px;color:var(--dark);font-size:16px;outline:none;transition:border-color .15s,box-shadow .15s;font-family:var(--fh)}
+.field input:hover,.field select:hover{border-color:var(--body)}
+.field input:focus,.field select:focus{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
+.field input::placeholder{color:#8E918F}
+.actions{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:32px}.actions a{color:var(--blue);font-size:14px;font-weight:500;text-decoration:none}.actions a:hover{text-decoration:underline}
+.pwbox{position:relative}.pwbox input{padding-right:76px}.pwbox button{position:absolute;right:6px;top:6px;height:40px;padding:0 12px;border:0;background:none;color:var(--blue);font:500 14px var(--fh);cursor:pointer;border-radius:6px}.pwbox button:hover{background:var(--bg)}.pwbox button:focus-visible{outline:2px solid var(--blue)}
+.btn{min-width:112px;height:44px;padding:0 28px;background:var(--blue);border:none;border-radius:99px;color:#fff;font-size:15px;font-weight:500;cursor:pointer;transition:background .15s,box-shadow .15s;font-family:var(--fh)}
+.btn:hover{background:var(--blue2);box-shadow:0 1px 3px rgba(60,64,67,.3)}
+.btn:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.btn:disabled{opacity:.6;cursor:not-allowed;box-shadow:none}
+.err{background:#FCE8E6;border-radius:8px;padding:12px 16px;color:#A50E0E;font-size:14px;margin-bottom:20px;display:none}
+.foot{text-align:center;font-size:12px;color:var(--mid);margin-top:20px}
+@media(max-width:480px){ .card{padding:32px 24px 28px;border-radius:20px} h1{font-size:26px} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <div class="card">
+      <div class="logo">
+        <img class="logo-icon" src="assets/digifyce-mark.png" alt="">
+        <div class="logo-text">Digifyce</div>
+      </div>
+      <div id="ask">
+      <h1>Ask for access</h1>
+      <div class="sub">Your admin approves it, then you can sign in.</div>
+      <div class="err" id="err" role="alert"></div>
+      <form id="f" autocomplete="on">
+      <div class="field"><label for="nm">Full name</label><input id="nm" maxlength="100" autocomplete="name" required autofocus></div>
+      <div class="field"><label for="em">Work email</label><input type="email" id="em" autocomplete="email" required></div>
+      <div class="field"><label for="ro">Your role</label><select id="ro" required><option value="">Choose…</option></select></div>
+      <div class="field"><label for="pw">Choose a password (8 characters or more)</label><div class="pwbox"><input type="password" id="pw" minlength="8" maxlength="72" autocomplete="new-password" required><button type="button" aria-label="Show password">Show</button></div></div>
+      <div class="actions"><a href="./">I have a login</a><button class="btn" id="btn">Send request</button></div>
+      </form>
+      </div>
+      <div id="done" hidden><h1>Request sent</h1><div class="sub">Once your admin approves it, sign in with the email and password you just chose.</div><div class="actions"><a href="./">Go to sign in</a></div></div>
+    </div>
+    <div class="foot">Digifyce internal platform</div>
+  </div>
+</div>
+<script>
+document.querySelectorAll('.pwbox button').forEach(b => b.onclick = () => { const i = b.previousElementSibling, show = i.type === 'password'; i.type = show ? 'text' : 'password'; b.textContent = show ? 'Hide' : 'Show'; b.setAttribute('aria-label', (show ? 'Hide' : 'Show') + ' password'); i.focus(); });
+const $ = id => document.getElementById(id), fail = m => { $('err').textContent = m; $('err').style.display = m ? 'block' : 'none'; };
+fetch('api/auth/join').then(r => r.json()).then(d => {
+  for (const [k, l] of Object.entries(d.roles)) $('ro').add(new Option(l, k));
+  if (d.domains[0]) $('em').placeholder = 'you@' + d.domains[0];
+  if (!d.on) { fail('New requests are closed. Ask your admin for a login.'); $('btn').disabled = true; }
+}).catch(() => fail('Could not load the form. Refresh the page.'));
+$('f').onsubmit = async e => {
+  e.preventDefault(); fail(''); $('btn').disabled = true;
+  try {
+    const r = await fetch('api/auth/join', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('nm').value, email: $('em').value, job_role: $('ro').value, password: $('pw').value }) }), d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not send. Try again.');
+    $('ask').hidden = true; $('done').hidden = false;
+  } catch (x) { fail(x.message); }
+  $('btn').disabled = false;
+};
+</script>
+</body>
+</html>

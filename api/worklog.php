@@ -426,18 +426,20 @@ function wlDefaultReviewer(array $p): ?string {
     if ($p['pod'] !== '' && $p['job_role'] !== 'executionist' && ($r = $find('executionist', $p['pod']))) return $r;
     return $find('growth_head');
 }
+require __DIR__.'/worklog_admin.php';
 if ($method === 'GET' && $action === 'setup') {
     $rates = []; foreach (wlRates() as $u => $r) $rates[$u] = end($r);
     $people = dbAll('SELECT u.id user_id,u.name,u.email,u.role,u.active,u.pages,u.brands,u.must_change_pw,p.job_role,p.team,p.pod,p.reviewer_id,p.fallback_reviewer_id,p.daily_minutes,p.start_date,p.cost_access FROM users u LEFT JOIN wl_people p ON p.user_id=u.id ORDER BY u.active DESC,p.team,p.pod,u.name');
     foreach ($people as &$p) { $p['pages'] = json_decode($p['pages'], true) ?: []; $p['brands'] = $p['brands'] === '*' ? '*' : (json_decode($p['brands'], true) ?: []); $p['rate'] = $rates[$p['user_id']] ?? null; }
-    json_out(['people'=>$people,'roles'=>WL_ROLES,'pages'=>WL_PAGES,'service_lines'=>WL_SERVICE_LINES,
+    json_out(['people'=>$people,'duplicates'=>wlDuplicates(),'roles'=>WL_ROLES,'pages'=>WL_PAGES,'service_lines'=>WL_SERVICE_LINES,
         'clients'=>dbAll("SELECT b.id,b.slug,b.name,COALESCE(c.service_line,'ecommerce') service_line,COALESCE(c.pod,'') pod,COALESCE(c.worklog_only,0) worklog_only,COALESCE(c.active,1) active,c.retainer FROM brands b LEFT JOIN wl_clients c ON c.brand_id=b.id ORDER BY b.name"),
         'calendar'=>dbAll('SELECT c.*,u.name FROM wl_calendar c LEFT JOIN users u ON u.id=c.user_id ORDER BY off_date DESC LIMIT 400'),'categories'=>wlCategories(null),'detected'=>array_reverse(wlDetectedList(date('Y-m-d', strtotime(wlToday().' -90 days')), wlToday())),
         'archived'=>dbAll('SELECT id,job_role,name FROM wl_categories WHERE active=0'),'settings'=>['workdays'=>getSetting('wl_workdays'),'edit_days'=>getSetting('wl_edit_days')]]);
 }
 // Create or update many people at once. New logins get a one-time password, returned only in this response.
-if ($method === 'POST' && $action === 'people') {
-    $rows = array_slice((array)bodyGet('rows', []), 0, 200); $clean = []; $errs = []; $seen = [];
+/** Check people to add; returns them ready to save, or stops with every problem listed. */
+function wlCleanPeople(array $rows): array {
+    $clean = []; $errs = []; $seen = [];
     $bySlug = []; $byName = []; foreach (dbAll('SELECT slug,name FROM brands') as $b) { $bySlug[$b['slug']] = $b['slug']; $byName[mb_strtolower($b['name'])] = $b['slug']; }
     foreach ($rows as $i => $r) {
         $n = $i + 1; $name = trim((string)($r['name'] ?? '')); $email = strtolower(trim((string)($r['email'] ?? ''))); $role = (string)($r['job_role'] ?? '');
@@ -456,7 +458,10 @@ if ($method === 'POST' && $action === 'people') {
     }
     if ($errs) json_err(implode("\n", array_slice($errs, 0, 12)), 422);
     if (!$clean) json_err('Add at least one person', 422);
-    $made = wlTx(function () use ($clean) {
+    return $clean;
+}
+/** Create or update logins with their role's access. Run inside wlTx. A 'hash' is the password the person chose when asking for access. */
+function wlMakePeople(array $clean): array {
         $made = []; $ids = [];
         foreach ($clean as $c) {
             $def = WL_ROLES[$c['role']]; $u = dbGet('SELECT id,role FROM users WHERE email=?', [$c['email']]); $bj = $c['brands'] === '*' ? '*' : json_encode($c['brands']);
@@ -464,8 +469,8 @@ if ($method === 'POST' && $action === 'people') {
                 $uid = $u['id'];   // an existing superadmin is never downgraded by an import
                 if ($u['role'] !== 'superadmin') dbRun('UPDATE users SET name=?,role=?,pages=?,brands=?,active=1 WHERE id=?', [$c['name'], $def['app'], json_encode($def['pages']), $bj, $uid]);
             } else {
-                $uid = uuid4(); $pw = wlTempPassword();
-                dbRun('INSERT INTO users (id,name,email,password,role,pages,brands,must_change_pw) VALUES (?,?,?,?,?,?,?,1)', [$uid, $c['name'], $c['email'], password_hash($pw, PASSWORD_BCRYPT), $def['app'], json_encode($def['pages']), $bj]);
+                $uid = uuid4(); $own = $c['hash'] ?? ''; $pw = $own ? '' : wlTempPassword();
+                dbRun('INSERT INTO users (id,name,email,password,role,pages,brands,must_change_pw) VALUES (?,?,?,?,?,?,?,?)', [$uid, $c['name'], $c['email'], $own ?: password_hash($pw, PASSWORD_BCRYPT), $def['app'], json_encode($def['pages']), $bj, $own ? 0 : 1]);
                 $made[] = ['name'=>$c['name'],'email'=>$c['email'],'password'=>$pw];
             }
             dbRun('INSERT INTO wl_people (user_id,job_role,team,pod,start_date) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE job_role=VALUES(job_role),team=VALUES(team),pod=VALUES(pod)', [$uid, $c['role'], $def['team'], $c['pod'], wlToday()]);
@@ -473,7 +478,9 @@ if ($method === 'POST' && $action === 'people') {
         }
         foreach (dbAll('SELECT * FROM wl_people WHERE reviewer_id IS NULL OR user_id IN ('.wlIn($ids).')', $ids) as $p) dbRun('UPDATE wl_people SET reviewer_id=? WHERE user_id=?', [wlDefaultReviewer($p), $p['user_id']]);
         return $made;
-    });
+}
+if ($method === 'POST' && $action === 'people') {
+    $clean = wlCleanPeople(array_slice((array)bodyGet('rows', []), 0, 200)); $made = wlTx(fn() => wlMakePeople($clean));
     auditLog($user['id'], $user['name'], 'WORKLOG_IMPORT_PEOPLE', count($clean).' people, '.count($made).' new logins');
     json_out(['ok'=>true,'created'=>$made,'updated'=>count($clean) - count($made)]);
 }
@@ -512,7 +519,7 @@ if ($action === 'client' && in_array($method, ['POST','PUT'], true)) {
     if ($method === 'POST') {
         $name = trim((string)bodyGet('name', '')); $slug = trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($name)), '-');
         if ($slug === '') json_err('Client name required', 422);
-        if (dbGet('SELECT id FROM brands WHERE slug=?', [$slug])) json_err('A client with this name already exists', 409);
+        if (brandNameTaken($name, $slug)) json_err('A client with this name already exists', 409);
         $id = uuid4(); dbRun("INSERT INTO brands (id,slug,name,industry,platform,memory_json) VALUES (?,?,?,'','','{}')", [$id, $slug, $name]);
     }
     $b = dbGet('SELECT slug FROM brands WHERE id=?', [$id]); if (!$b) json_err('Not found', 404);

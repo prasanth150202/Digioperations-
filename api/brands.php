@@ -61,7 +61,8 @@ if ($method === 'POST') {
     $platform = trim(bodyGet('platform', ''));
     if (!$name) json_err('Brand name required');
     $slug = trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($name)), '-');
-    if (dbGet('SELECT id FROM brands WHERE slug=?', [$slug])) json_err('Brand already exists', 409);
+    if ($slug === '') json_err('Use at least one letter or number in the name');
+    if (brandNameTaken($name, $slug)) json_err('Brand already exists', 409);
     $bid = uuid4();
     
     $channels_config = bodyGet('channels_config', '["meta","google"]');

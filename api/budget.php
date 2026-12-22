@@ -654,8 +654,9 @@ if ($method === 'POST' && $action === 'brands') {
     $name     = trim(bodyGet('name',''));
     $industry = trim(bodyGet('industry',''));
     if (!$name) json_err('Brand name required');
-    $slug = trim(strtolower(preg_replace('/[^a-z0-9]+/','-',$name)),'-');
-    if (dbGet('SELECT id FROM brands WHERE slug=?',[$slug])) json_err('Brand already exists',409);
+    $slug = trim(preg_replace('/[^a-z0-9]+/','-',strtolower($name)),'-');
+    if ($slug === '') json_err('Use at least one letter or number in the name');
+    if (brandNameTaken($name, $slug)) json_err('Brand already exists',409);
     $id = uuid4();
     dbRun("INSERT INTO brands (id,slug,name,industry,memory_json) VALUES (?,?,?,?,'{}')",[$id,$slug,$name,$industry]);
     auditLog($user['id'],$user['name'],'BUDGET_CREATE_BRAND',$name);

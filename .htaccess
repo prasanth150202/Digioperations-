@@ -10,7 +10,7 @@ Options -MultiViews
 </IfModule>
 
 # ── Protect config files ─────────────────────────────────────
-<FilesMatch "^(config\.php|worklog_schema\.php|worklog_eval\.php|install\.sql|\.env)$">
+<FilesMatch "^(config\.php|worklog_schema\.php|worklog_eval\.php|worklog_admin\.php|install\.sql|\.env)$">
   Order Allow,Deny
   Deny from all
 </FilesMatch>
@@ -24,6 +24,13 @@ Options -MultiViews
     Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
     Header set Pragma "no-cache"
     Header set Expires "0"
+  </FilesMatch>
+</IfModule>
+
+# ── Always check for a newer sign-in, join and app page, so updates show at once ──
+<IfModule mod_headers.c>
+  <FilesMatch "^(index|join|app)\.html$">
+    Header set Cache-Control "no-cache"
   </FilesMatch>
 </IfModule>
 
@@ -43,6 +50,9 @@ Options -MultiViews
   # Developer files are never served: test scripts, git data, docs, Docker files
   RewriteRule ^(scratch|tools|staging/scratch|\.git|staging/\.git)(/|$) - [F,L]
   RewriteRule (^|/)(README\.md|Dockerfile|docker-compose\.yml|custom-httpd\.conf|\.gitignore)$ - [F,L]
+
+  # The link shared with new teammates
+  RewriteRule ^join/?$                    join.html                   [L]
 
   # Route /api/auth/*        → /api/auth.php?action=$1
   RewriteRule ^api/auth/([^/]+)/?$        api/auth.php?action=$1      [QSA,L]

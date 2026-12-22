@@ -133,7 +133,7 @@ async function api(methodOrUrl, urlOrBody, body) {
   // The brand switcher only matters to people who use the marketing tools.
   if (!NAV[1].items.some(i => canOpen(i.id))) { const t = document.querySelector('.sb-top'); if (t) t.style.display = 'none'; }
 
-  renderSidebar();
+  renderSidebar(); wlSetupBadge();
   if (canOpen('dashboard')) renderDashboard().catch(e => showToast(e.message, 'error'));
   const _hashPage = window.location.hash.slice(1);
   const _validPages = NAV.flatMap(g => g.items.map(i => i.id));

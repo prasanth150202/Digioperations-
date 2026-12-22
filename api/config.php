@@ -453,6 +453,12 @@ function wlTempPassword(): string {
     for ($i = 0; $i < 12; $i++) $p .= $a[random_int(0, strlen($a) - 1)];
     return $p;
 }
+/** Is this client already in the app? Older clients can have a clipped internal name, so names are compared too. */
+function brandNameTaken(string $name, string $slug): bool {
+    $k = fn($n) => preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower($n));
+    foreach (dbAll('SELECT slug,name FROM brands') as $b) if ($b['slug'] === $slug || $k($b['name']) === $k($name)) return true;
+    return false;
+}
 function canManage(array $user): bool { return in_array($user['role'], ['superadmin','manager']); }
 
 // ── UUID ─────────────────────────────────────────────────────

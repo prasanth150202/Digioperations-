@@ -2,7 +2,7 @@
 // Work Log: roles, seed catalogue, tables and access rules. Loaded by config.php.
 // Tables are created once (settings.wl_schema holds the version), never dropped or altered destructively.
 
-const WL_SCHEMA_VERSION = '4';
+const WL_SCHEMA_VERSION = '5';
 
 // Job roles. `app` and `pages` are the defaults given to a new login; an admin can change them per person.
 // `scope`: whose logs the role may see besides its own and the people it reviews.
@@ -77,6 +77,8 @@ function wlMigrate(PDO $pdo): void {
             "wl_scorecards (id VARCHAR(36) PRIMARY KEY, subject VARCHAR(80) NOT NULL, period CHAR(7) NOT NULL, quality TINYINT NULL, results TINYINT NULL, teamwork TINYINT NULL, comments TEXT NOT NULL, kpi_json TEXT NOT NULL, decision VARCHAR(20) NOT NULL DEFAULT '', decision_note TEXT NOT NULL, updated_by VARCHAR(255) NOT NULL DEFAULT '', updated_at DATETIME NOT NULL, UNIQUE KEY uq_wls (subject,period))",
             // Weekly targets. subject: r:<role> for everyone in a role, u:<user id> for one person. metric: out:<category>|<unit> or kpi:<name>
             "wl_targets (subject VARCHAR(50) NOT NULL, metric VARCHAR(170) NOT NULL, target DECIMAL(14,2) NOT NULL, updated_by VARCHAR(255) NOT NULL DEFAULT '', updated_at DATETIME NOT NULL, PRIMARY KEY (subject,metric))",
+            "wl_requests (id VARCHAR(36) PRIMARY KEY, name VARCHAR(255) NOT NULL, email VARCHAR(255) NOT NULL, password VARCHAR(255) NOT NULL DEFAULT '', job_role VARCHAR(40) NOT NULL, status VARCHAR(12) NOT NULL DEFAULT 'pending', ip VARCHAR(64) NOT NULL DEFAULT '', created_at DATETIME NOT NULL, decided_by VARCHAR(255) NOT NULL DEFAULT '', decided_at DATETIME NULL, KEY idx_wlrq (status,created_at), KEY idx_wlrq_email (email(100)))",
+            "wl_merges (id VARCHAR(36) PRIMARY KEY, kept_id VARCHAR(36) NOT NULL, removed_id VARCHAR(36) NOT NULL, name VARCHAR(255) NOT NULL, backup_json LONGTEXT NOT NULL, done_by VARCHAR(255) NOT NULL DEFAULT '', done_at DATETIME NOT NULL)",
         ] as $def) $pdo->exec("CREATE TABLE IF NOT EXISTS $def $t");
         // v3: work and time approval per entry, weekly evaluations and the approval chain
         $add = function (string $table, array $defs) use ($pdo) {
@@ -118,7 +120,13 @@ function wlMigrate(PDO $pdo): void {
         }
         $ins = $pdo->prepare("INSERT IGNORE INTO settings (`key`,`value`,updated_by) VALUES (?,?,'system')");
         $ins->execute(['wl_workdays', '1,2,3,4,5,6']);
-        $ins->execute(['wl_edit_days', '6']);
+        $ins->execute(['wl_edit_days', '6']); $ins->execute(['wl_join', '1']); $ins->execute(['wl_join_domains', 'digifyce.com, digifyce.in']);
+        // v5: a client created from the Budget page with an all-capitals name got a blank internal name, so nobody could be given access to it.
+        foreach ($pdo->query("SELECT id,name FROM brands WHERE slug=''")->fetchAll(PDO::FETCH_ASSOC) as $b) {
+            $s = trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($b['name'])), '-') ?: 'client'; $q = $pdo->prepare('SELECT COUNT(*) FROM brands WHERE slug=?'); $q->execute([$s]);
+            if ($q->fetchColumn()) $s .= '-'.substr($b['id'], 0, 6); $pdo->prepare('UPDATE brands SET slug=? WHERE id=?')->execute([$s, $b['id']]);
+            foreach ($pdo->query("SELECT id,brands FROM users WHERE brands<>'*'")->fetchAll(PDO::FETCH_ASSOC) as $u) { $l = json_decode($u['brands'], true) ?: []; if (in_array('', $l, true)) $pdo->prepare('UPDATE users SET brands=? WHERE id=?')->execute([json_encode(array_map(fn($x) => $x === '' ? $s : $x, $l)), $u['id']]); }
+        }
         $pdo->exec("UPDATE settings SET `value`='6' WHERE `key`='wl_edit_days' AND `value`='2' AND updated_by='system'");
         $pdo->prepare("INSERT INTO settings (`key`,`value`,updated_by) VALUES ('wl_schema',?,'system') ON DUPLICATE KEY UPDATE `value`=VALUES(`value`)")->execute([WL_SCHEMA_VERSION]);
         $pdo->query("SELECT RELEASE_LOCK('wl_migrate')")->fetchAll();
@@ -163,7 +171,7 @@ function wlPerms(array $user): array {
     $scope = $me ? (WL_ROLES[$me['job_role']]['scope'] ?? 'self') : 'self';
     $reviews = (bool)dbGet('SELECT user_id FROM wl_people WHERE reviewer_id=? OR fallback_reviewer_id=? LIMIT 1', [$user['id'], $user['id']]);
     return ['log'=>(bool)$me, 'team'=>$super || $reviews || $scope !== 'self', 'clients'=>$super || $scope !== 'self' || ($me && $me['job_role'] === 'executionist'),
-            'perf'=>$super || $reviews || $scope !== 'self', 'setup'=>$super, 'cost'=>$super || ($me && $me['cost_access'])];
+            'perf'=>$super || $reviews || $scope !== 'self', 'setup'=>$super, 'requests'=>$super ? (int)dbGet("SELECT COUNT(*) c FROM wl_requests WHERE status='pending'")['c'] : 0, 'cost'=>$super || ($me && $me['cost_access'])];
 }
 /** Slugs of clients that exist only for the Work Log; the marketing tools leave them out. */
 function wlHiddenSlugs(): array {
