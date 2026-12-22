@@ -15,8 +15,8 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
-<script src="assets/worklog.js?v=3"></script>
-<script src="assets/app.js?v=66"></script>
+<script src="assets/worklog.js?v=4"></script>
+<script src="assets/app.js?v=67"></script>
 </head>
 <body>
 <div class="shell">
@@ -1808,31 +1808,6 @@
   <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:8px">
     <button class="btn primary sm" id="mo-new-brand-btn" onclick="openNewBrand()" style="display:none">+ New Brand</button>
     <button class="btn" onclick="closeMo('mo-brand')">Close</button>
-  </div>
-</div></div>
-
-<div class="modal-overlay" id="mo-add-user" style="display:none"><div class="modal">
-  <div class="modal-title">Add New User</div>
-  <div style="display:flex;flex-direction:column;gap:11px">
-    <div class="field"><label>Full Name</label><input id="nu-name" placeholder="e.g. Arjun Sharma"></div>
-    <div class="field"><label>Email</label><input type="email" id="nu-email" placeholder="arjun@digifyce.in"></div>
-    <div class="field"><label>Password</label><input type="password" id="nu-pw" placeholder="Minimum 6 characters"></div>
-    <div class="field"><label>Role</label><select id="nu-role"><option value="user">User (read-only)</option><option value="manager">Manager (edit + generate)</option><option value="superadmin">Superadmin (full access)</option></select></div>
-    <div class="field"><label>Page Access</label>
-      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:5px">
-        <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer"><input type="checkbox" id="pg-dashboard" checked> Dashboard</label>
-        <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer"><input type="checkbox" id="pg-strategy"> Strategy Builder</label>
-        <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer"><input type="checkbox" id="pg-poa" checked> Media Buyer POA</label>
-        <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer"><input type="checkbox" id="pg-pricing"> Pricing Calculator</label>
-        <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer"><input type="checkbox" id="pg-budget"> Budget Tracker</label>
-        <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer"><input type="checkbox" id="pg-reports"> Weekly Report Generator</label>
-      </div>
-    </div>
-    <div class="field"><label>Brand Access</label><select id="nu-brands"><option value="*">All Brands</option></select></div>
-  </div>
-  <div style="margin-top:18px;display:flex;justify-content:flex-end;gap:8px">
-    <button class="btn" onclick="closeMo('mo-add-user')">Cancel</button>
-    <button class="btn primary" onclick="submitAddUser()">Create User</button>
   </div>
 </div></div>
 

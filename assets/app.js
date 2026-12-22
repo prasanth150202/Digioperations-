@@ -398,7 +398,7 @@ async function renderDashboard() {
     qaHtml += `<button class="quick-action-btn" onclick="showPage('budget'); bgtOpenNewBrand()">+ New Brand</button>`;
   }
   if (CU.role === 'superadmin') {
-    qaHtml += `<button class="quick-action-btn" onclick="showPage('admin')">Add User</button>`;
+    qaHtml += `<button class="quick-action-btn" onclick="openAddUser()">Add User</button>`;
   }
   qaEl.innerHTML = qaHtml;
 
@@ -2945,13 +2945,6 @@ async function renderAdmin() {
   const users = await api('/api/admin/users');
   if (!users) return;
 
-  // Populate brand dropdown in add user modal
-  const sel = document.getElementById('nu-brands');
-  if (sel) {
-    sel.innerHTML = '<option value="*">All Brands</option>' +
-      allBrands.map(b => `<option value="${b.slug}">${b.name}</option>`).join('');
-  }
-
   document.getElementById('users-tbody').innerHTML = users.map(u => `
     <tr>
       <td style="font-weight:600;color:var(--dark)">${u.name}</td>
@@ -3066,32 +3059,8 @@ async function deleteAdminMonth(id) {
   }
 }
 
-// Adding people lives in Work Log Setup: it sets the job role, pages and clients in one step.
-function openAddUser() { WL.stab = 'people'; showPage('wl_setup'); }
-
-async function submitAddUser() {
-  const name  = document.getElementById('nu-name').value.trim();
-  const email = document.getElementById('nu-email').value.trim();
-  const pw    = document.getElementById('nu-pw').value;
-  const role  = document.getElementById('nu-role').value;
-  const brands = document.getElementById('nu-brands').value;
-  if (!name || !email || !pw) return alert('Name, email and password are required');
-  const pages = ['dashboard'];
-  if (document.getElementById('pg-strategy').checked) pages.push('strategy');
-  if (document.getElementById('pg-pricing').checked)  pages.push('pricing');
-  const pgb = document.getElementById('pg-budget'); if (pgb && pgb.checked) pages.push('budget');
-  const pgr = document.getElementById('pg-reports'); if (pgr && pgr.checked) pages.push('reports');
-  const r = await api('POST', '/api/admin/users', {
-    name, email, password: pw, role, pages,
-    brands: brands === '*' ? '*' : [brands],
-  });
-  if (!r) return alert('Failed to create user');
-  closeMo('mo-add-user');
-  document.getElementById('nu-name').value = '';
-  document.getElementById('nu-email').value = '';
-  document.getElementById('nu-pw').value = '';
-  renderAdmin();
-}
+// The Add person window is in worklog.js: it sets the job role, pages and clients in one step.
+function openAddUser() { return wlAddOne(); }
 
 async function toggleUser(id, active) {
   await api(`/api/admin/users/${id}`, 'PUT', { active });
