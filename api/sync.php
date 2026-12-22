@@ -319,6 +319,10 @@ if (empty($startDate) || empty($endDate)) {
     json_err('start_date and end_date required');
 }
 
+// Never past today: days that haven't happened would be saved as zeros.
+$istToday = (new DateTime('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+if ($startDate <= $istToday && $endDate > $istToday) $endDate = $istToday;
+
 // mode=daily (the weekly report's pull) only needs the per-day Shopify/Meta/Google Ads totals
 // written to budget_days. It skips everything that exists only for the monthly deck — the
 // 6-month cohort backfill, Meta campaign/ad/placement/creative breakdowns, Google campaign and

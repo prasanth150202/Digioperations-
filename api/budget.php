@@ -34,6 +34,8 @@ function computeMonth(array $month, array $dayRows): array {
     $today         = new DateTime($todayStr);
 
     // On-the-fly legacy day columns migration to channels_json
+    // A pull that ran past today left empty rows for days that haven't happened; they are not entered days.
+    $dayRows = array_values(array_filter($dayRows, fn($r) => sprintf('%04d-%02d-%02d', $month['year'], $month['month'], $r['day_number']) <= $todayStr || ($month['id'] ?? '') === 'aggregated'));
     $noGross = 0;
     foreach ($dayRows as $idx => $r) {
         $chData = json_decode($r['channels_json'] ?? '{}', true) ?: [];
@@ -582,6 +584,7 @@ function getAggregatedPeriod(string $brandId, array $yearMonths): array {
         
         $dayRows = dbAll('SELECT * FROM budget_days WHERE month_id=? ORDER BY day_number', [$m['id']]);
         foreach ($dayRows as $dr) {
+            if (sprintf('%04d-%02d-%02d', $m['year'], $m['month'], $dr['day_number']) > date('Y-m-d')) continue;
             $dr['day_number'] += $offset;
             $allDayRows[] = $dr;
         }
