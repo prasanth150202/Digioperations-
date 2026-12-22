@@ -270,6 +270,7 @@ function computeMonth(array $month, array $dayRows): array {
             $cfg = $configuredChannels[$ch] ?? ['pct' => 0, 'roas' => 5];
             $chPct = (float)($cfg['pct'] ?? 0);
             $chROAS = (float)($cfg['roas'] ?? 5);
+            $name = $activeChannels[$ch];   // alerts say which channel they are about
             $storeLine = $ch === 'shopify' && $storeAuto;
             if ($storeLine) $chPct = $storePct;
 
