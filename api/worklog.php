@@ -109,6 +109,16 @@ function wlMyClients(array $user): array {
     $rows = dbAll("SELECT b.id,b.slug,b.name,COALESCE(c.service_line,'ecommerce') service_line FROM brands b LEFT JOIN wl_clients c ON c.brand_id=b.id WHERE COALESCE(c.active,1)=1 ORDER BY b.name");
     return array_map(fn($b) => ['id'=>$b['id'],'name'=>$b['name'],'mine'=>canAccessBrand($user, $b['slug'])], $rows);
 }
+/** Growth Heads look after every brand; a Digital Lead switches only the brands they handle. */
+function wlCanSwitch(array $user, string $slug): bool {
+    return $user['role'] === 'superadmin' || (wlPerson($user['id'])['job_role'] ?? '') === 'growth_head' || canAccessBrand($user, $slug);
+}
+function wlSetActive(string $id, array $b, bool $on, array $user): void {
+    dbRun('INSERT IGNORE INTO wl_clients (brand_id) VALUES (?)', [$id]);
+    if ((int)dbGet('SELECT active FROM wl_clients WHERE brand_id=?', [$id])['active'] === (int)$on) return;
+    dbRun('UPDATE wl_clients SET active=?,inactive_at=?,inactive_by=? WHERE brand_id=?', [(int)$on, $on ? null : wlNow(), $on ? '' : $user['name'], $id]);
+    auditLog($user['id'], $user['name'], $on ? 'BRAND_ACTIVE' : 'BRAND_INACTIVE', $b['name']);
+}
 function wlCategories(?string $role): array {
     $cats = dbAll('SELECT * FROM wl_categories WHERE active=1' . ($role === null ? '' : " AND job_role IN (?, '*')") . ' ORDER BY sort_order,name', $role === null ? [] : [$role]);
     $u = []; foreach (dbAll('SELECT cu.category_id,u.id,u.label FROM wl_category_units cu JOIN wl_units u ON u.id=cu.unit_id WHERE u.active=1 ORDER BY cu.sort_order') as $r) $u[$r['category_id']][] = ['id'=>$r['id'],'label'=>$r['label']];
@@ -116,12 +126,15 @@ function wlCategories(?string $role): array {
     return $cats;
 }
 /** Validate an entry; returns the columns to store. */
-function wlEntry(array $user, array $p): array {
+function wlEntry(array $user, array $p, ?array $old = null): array {
     $b = body();
     $ctx = $b['context'] ?? '';
     $brand = null;
     if ($ctx === 'client') {
         foreach (wlMyClients($user) as $x) if ($x['id'] === ($b['brand_id'] ?? '')) $brand = $x;
+        // Fixing an entry made before the brand was switched off is fine; new work for it is not.
+        if (!$brand && $old && $old['brand_id'] === ($b['brand_id'] ?? '')) $brand = ['id'=>$old['brand_id'],'name'=>$old['brand_name']];
+        if (!$brand && dbGet('SELECT brand_id FROM wl_clients WHERE brand_id=? AND active=0', [(string)($b['brand_id'] ?? '')])) json_err('This brand is inactive, so work cannot be logged for it', 422);
         if (!$brand) json_err('Choose a client from the list', 422);
     } elseif ($ctx === 'new_business') {
         if (!in_array($p['job_role'], WL_NEW_BUSINESS_ROLES, true)) json_err('New Business is not available for your role', 422);
@@ -272,7 +285,7 @@ if ($action === 'log' && in_array($method, ['POST','PUT','DELETE'], true)) {
             return ['ok'=>true,'id'=>$row['id']];
         }));
     }
-    $e = $method === 'PUT' ? wlEntry($user, $p) : null;
+    $e = $method === 'PUT' ? wlEntry($user, $p, dbGet("SELECT brand_id,brand_name FROM wl_logs WHERE id=? AND user_id=? AND context_type='client'", [$id, $user['id']]) ?: null) : null;
     json_out(wlTx(function () use ($id, $e, $user) {
         $l = dbGet('SELECT * FROM wl_logs WHERE id=? AND user_id=? AND deleted_at IS NULL FOR UPDATE', [$id, $user['id']]);
         if (!$l) json_err('Entry not found', 404);
@@ -402,7 +415,18 @@ if ($method === 'GET' && $action === 'clients') {
     }
     usort($out, fn($a, $b) => [$b['client'], $b['minutes']] <=> [$a['client'], $a['minutes']]);
     foreach ($out as &$o) { foreach (['people','roles','categories','output'] as $g) { arsort($o[$g]); $o[$g] = (object)$o[$g]; } ksort($o['weeks']); $o['weeks'] = (object)$o['weeks']; if (isset($o['cost'])) $o['cost'] = round($o['cost'], 2); }
-    json_out(['rows'=>$out,'cost'=>$perms['cost'],'final_only'=>$final]);
+    // Brands this person can switch on and off.
+    $sw = $perms['brands'] ? array_values(array_filter(dbAll('SELECT b.id,b.slug,b.name,COALESCE(c.active,1) active,c.inactive_at,c.inactive_by FROM brands b LEFT JOIN wl_clients c ON c.brand_id=b.id ORDER BY b.name'), fn($b) => wlCanSwitch($user, $b['slug']))) : null;
+    json_out(['rows'=>$out,'cost'=>$perms['cost'],'final_only'=>$final,'brands'=>$sw]);
+}
+// A brand that left: nobody can log work for it and it leaves the tools. Everything saved stays.
+if ($method === 'PUT' && $action === 'brand' && $id) {
+    wlNeed($perms['brands']);
+    $b = dbGet('SELECT slug,name FROM brands WHERE id=?', [$id]); if (!$b) json_err('Not found', 404);
+    wlNeed(wlCanSwitch($user, $b['slug']));
+    if (!is_bool(bodyGet('active'))) json_err('Choose active or inactive', 422);
+    wlSetActive($id, $b, bodyGet('active'), $user);
+    json_out(['ok'=>true]);
 }
 
 // ── Performance: targets, evaluations and the approval chain ──
@@ -524,6 +548,7 @@ if ($action === 'client' && in_array($method, ['POST','PUT'], true)) {
     }
     $b = dbGet('SELECT slug FROM brands WHERE id=?', [$id]); if (!$b) json_err('Not found', 404);
     $old = dbGet('SELECT pod FROM wl_clients WHERE brand_id=?', [$id])['pod'] ?? '';
+    wlSetActive($id, dbGet('SELECT slug,name FROM brands WHERE id=?', [$id]), (bool)bodyGet('active', 1), $user);
     dbRun('INSERT INTO wl_clients (brand_id,service_line,pod,worklog_only,active,retainer) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE service_line=VALUES(service_line),pod=VALUES(pod),worklog_only=VALUES(worklog_only),active=VALUES(active),retainer=VALUES(retainer)',
         [$id, $line, $pod, bodyGet('worklog_only') ? 1 : 0, bodyGet('active', 1) ? 1 : 0, $ret]);
     if ($old !== $pod) wlSyncPod([$b['slug']], $old, [$b['slug']], $pod);

@@ -109,30 +109,11 @@ if ($method === 'GET' && $action === 'brand_context') {
     if ($budgetMonth) {
         $dayRows = dbAll("SELECT * FROM budget_days WHERE month_id = ?", [$budgetMonth['id']]);
         foreach ($dayRows as $dr) {
-            $chData = json_decode($dr['channels_json'] ?? '{}', true);
-                if (!is_array($chData)) $chData = [];
-            foreach ($chData as $chVals) {
-                if (isset($chVals['sales'])) $actualSales += (float)$chVals['sales'];
-                if (isset($chVals['spend'])) $actualSpend += (float)$chVals['spend'];
+                // The same totals as the Budget Tracker: every order counted once.
+                $tot = budgetDayTotals($dr, json_decode($budgetMonth['channels'] ?? '', true) ?: []);
+                $actualSales += (float)$tot['sales'];
+                $actualSpend += (float)$tot['spend'];
             }
-            // Old per-column values count only for a channel the day's channel data doesn't have
-
-            // (as in the budget grid); adding both counted every grid-saved day twice.
-
-            foreach (['meta' => 'meta', 'google' => 'google', 'mp' => 'mp', 'marketplace' => 'mp', 'ret' => 'ret', 'retention' => 'ret'] as $chKey => $col) {
-
-                if ($chKey !== $col) continue;
-
-                $hasJson = isset($chData[$chKey]) || ($col === 'mp' && isset($chData['marketplace'])) || ($col === 'ret' && isset($chData['retention']));
-
-                if ($hasJson) continue;
-
-                $actualSales += (float)($dr["{$col}_sales"] ?? 0);
-
-                $actualSpend += (float)($dr["{$col}_spend"] ?? 0);
-
-            }
-        }
     }
 
     // Products catalog
@@ -310,29 +291,10 @@ if ($method === 'POST' && $action === 'generate') {
         if ($budgetMonth) {
             $dayRows = dbAll("SELECT * FROM budget_days WHERE month_id = ?", [$budgetMonth['id']]);
             foreach ($dayRows as $dr) {
-                $chData = json_decode($dr['channels_json'] ?? '{}', true);
-                if (!is_array($chData)) $chData = [];
-                foreach ($chData as $chVals) {
-                    if (isset($chVals['sales'])) $actualSales += (float)$chVals['sales'];
-                    if (isset($chVals['spend'])) $actualSpend += (float)$chVals['spend'];
-                }
-                // Old per-column values count only for a channel the day's channel data doesn't have
-
-                // (as in the budget grid); adding both counted every grid-saved day twice.
-
-                foreach (['meta' => 'meta', 'google' => 'google', 'mp' => 'mp', 'marketplace' => 'mp', 'ret' => 'ret', 'retention' => 'ret'] as $chKey => $col) {
-
-                    if ($chKey !== $col) continue;
-
-                    $hasJson = isset($chData[$chKey]) || ($col === 'mp' && isset($chData['marketplace'])) || ($col === 'ret' && isset($chData['retention']));
-
-                    if ($hasJson) continue;
-
-                    $actualSales += (float)($dr["{$col}_sales"] ?? 0);
-
-                    $actualSpend += (float)($dr["{$col}_spend"] ?? 0);
-
-                }
+                // The same totals as the Budget Tracker: every order counted once.
+                $tot = budgetDayTotals($dr, json_decode($budgetMonth['channels'] ?? '', true) ?: []);
+                $actualSales += (float)$tot['sales'];
+                $actualSpend += (float)$tot['spend'];
             }
         }
 

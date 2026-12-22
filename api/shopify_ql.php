@@ -88,6 +88,33 @@ function shopifyDailyFromQL(string $sub, string $token, string $start, string $e
     return ['days' => $days];
 }
 
+/**
+ * Gross sales per day (price x quantity, before discounts, returns, tax and shipping), for the
+ * Budget Tracker. Asked separately so a problem here never costs the reports their Total sales.
+ * Returns ['YYYY-MM-DD' => float] with every day of the range, or null when Shopify won't say.
+ */
+function shopifyDailyGrossFromQL(string $sub, string $token, string $start, string $end): ?array {
+    $r = shopifyQL($sub, $token, "FROM sales SHOW gross_sales GROUP BY day SINCE {$start} UNTIL {$end} ORDER BY day ASC LIMIT 1000");
+    return isset($r['error']) ? null : shopifyGrossRows($r['rows'], $start, $end);
+}
+function shopifyGrossRows(array $rows, string $start, string $end): array {
+    $days = []; for ($t = strtotime($start); $t <= strtotime($end); $t = strtotime('+1 day', $t)) $days[date('Y-m-d', $t)] = 0.0;
+    foreach ($rows as $x) { $d = substr((string)($x['day'] ?? ''), 0, 10); if (isset($days[$d])) $days[$d] = round((float)($x['gross_sales'] ?? 0), 2); }
+    return $days;
+}
+
+/** The same from orders, for stores whose token can't read Shopify Analytics. Tax inside the price is taken out. */
+function shopifyDailyGrossFromOrders(array $orders, string $start, string $end): array {
+    $days = shopifyGrossRows([], $start, $end);
+    foreach ($orders as $o) {
+        $d = substr((string)($o['created_at'] ?? ''), 0, 10); if (!isset($days[$d])) continue;
+        $v = (float)($o['total_line_items_price'] ?? 0); $tax = (float)($o['total_tax'] ?? 0); $net = (float)($o['total_price'] ?? 0) - $tax;
+        if (!empty($o['taxes_included']) && $tax > 0 && $net > 0) $v /= 1 + $tax / $net;
+        $days[$d] += $v;
+    }
+    return array_map(fn($v) => round($v, 2), $days);
+}
+
 /** Distinct customers who bought in a range (Shopify's "Customers"), or null if unavailable. */
 function shopifyCustomersFromQL(string $sub, string $token, string $start, string $end): ?int {
     $r = shopifyQL($sub, $token, "FROM sales SHOW customers SINCE {$start} UNTIL {$end}");

@@ -30,11 +30,15 @@ function computeMonth(array $month, array $dayRows): array {
     $roas          = (float)($month['overall_roas'] ?: 5);
     $monthlyBudget = $roas > 0 ? $target / $roas : 0;
     $totalDays     = (int)$month['total_days'];
-    $today         = new DateTime('today');
+    $todayStr      = (new DateTime('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+    $today         = new DateTime($todayStr);
 
     // On-the-fly legacy day columns migration to channels_json
+    $noGross = 0;
     foreach ($dayRows as $idx => $r) {
-        $chData = json_decode($r['channels_json'] ?? '{}', true);
+        $chData = json_decode($r['channels_json'] ?? '{}', true) ?: [];
+        // The tracker reads Shopify's gross sales; reports keep reading Total sales.
+        if (($g = shopifyGross($chData)) !== null) { if (!isset($chData['shopify']['gross'])) $noGross++; $chData['shopify']['sales'] = $g; }
         if ($r['mp_sales'] !== null || $r['mp_spend'] !== null) {
             if (!isset($chData['amazon'])) {
                 $chData['amazon'] = [
@@ -157,6 +161,12 @@ function computeMonth(array $month, array $dayRows): array {
         }
     }
 
+    // Where the month has no Shopify line of its own, its target is what marketplaces don't cover.
+    $storeAuto = empty($configuredChannels['shopify']['pct']);
+    $outsidePct = 0;
+    foreach ($configuredChannels as $ch => $cfg) if ($ch !== 'shopify' && ($cfg['active'] ?? true) && channelInTotal((string)$ch, true, $cfg)) $outsidePct += (float)($cfg['pct'] ?? 0);
+    $storePct = max(0, 100 - $outsidePct);
+
     // Scan day rows to find any other channels that have entered data (even if not configured active)
     foreach ($dayRows as $r) {
         $chData = json_decode($r['channels_json'] ?? '{}', true);
@@ -186,6 +196,7 @@ function computeMonth(array $month, array $dayRows): array {
             $daySales = 0;
             $daySpend = 0;
             $chData = json_decode($e['channels_json'] ?? '{}', true);
+            $hasStore = isset($chData['shopify']['sales']);
 
             foreach (array_keys($activeChannels) as $ch) {
                 $sales = null;
@@ -204,7 +215,7 @@ function computeMonth(array $month, array $dayRows): array {
 
                 if ($sales !== null) {
                     $channelActualSales[$ch] += $sales;
-                    $daySales += $sales;
+                    if (channelInTotal((string)$ch, $hasStore, $configuredChannels[$ch] ?? [])) $daySales += $sales;
                 }
                 if ($spend !== null) {
                     $channelActualSpend[$ch] += $spend;
@@ -249,15 +260,20 @@ function computeMonth(array $month, array $dayRows): array {
         $hasSpend = false;
 
         $chData = $e ? json_decode($e['channels_json'] ?? '{}', true) : [];
+        $hasStore = isset($chData['shopify']['sales']);
+        // Today is still running, so being behind on it is not a problem yet.
+        $isToday = sprintf('%04d-%02d-%02d', $month['year'], $month['month'], $d) === $todayStr;
 
         foreach (array_keys($activeChannels) as $ch) {
             $cfg = $configuredChannels[$ch] ?? ['pct' => 0, 'roas' => 5];
             $chPct = (float)($cfg['pct'] ?? 0);
             $chROAS = (float)($cfg['roas'] ?? 5);
+            $storeLine = $ch === 'shopify' && $storeAuto;
+            if ($storeLine) $chPct = $storePct;
 
             // Channel monthly budget allocations
             $chTarget = $target * ($chPct / 100);
-            $chBudget = $chROAS > 0 ? $chTarget / $chROAS : 0;
+            $chBudget = $chROAS > 0 && !$storeLine ? $chTarget / $chROAS : 0;
 
             if ($e) {
                 // Actual values entered
@@ -286,7 +302,7 @@ function computeMonth(array $month, array $dayRows): array {
                 $spendExp = $totalDays > 0 ? $chBudget / $totalDays : 0;
 
                 if ($salesReal !== null) {
-                    $daySalesReal += $salesReal;
+                    if (channelInTotal((string)$ch, $hasStore, $cfg)) $daySalesReal += $salesReal;
                     $hasSales = true;
                     $runningChannelSales[$ch] += $salesReal;
                 }
@@ -366,7 +382,8 @@ function computeMonth(array $month, array $dayRows): array {
                     }
                 }
                 
-                $row['total_sales_exp'] += $salesExp;
+                if ($isToday) $row['flags'] = [];
+                if (!$storeLine) $row['total_sales_exp'] += $salesExp;
                 $row['total_spend_exp'] += $spendExp;
             } else {
                 // Future days — adaptive pacing with deficit/surplus splitting
@@ -394,7 +411,7 @@ function computeMonth(array $month, array $dayRows): array {
                     'roas'       => null,
                     'roasTarget' => $chROAS
                 ];
-                $row['total_sales_exp'] += $chSalesExp;
+                $row['total_sales_exp'] = $salesExp;   // what the whole brand still needs per day
                 $row['total_spend_exp'] += $chSpendExp;
             }
         }
@@ -442,10 +459,12 @@ function computeMonth(array $month, array $dayRows): array {
         $cfg = $configuredChannels[$ch] ?? ['pct' => 0, 'roas' => 5];
         $chPct = (float)($cfg['pct'] ?? 0);
         $chROAS = (float)($cfg['roas'] ?? 5);
-        $chCategory = $cfg['category'] ?? 'push';
+        $chCategory = $ch === 'shopify' ? 'store' : ($cfg['category'] ?? ['google'=>'pull','email'=>'retention','whatsapp'=>'retention','push_notifications'=>'retention'][$ch] ?? (in_array($ch, OUTSIDE_STORE_CHANNELS, true) ? 'marketplace' : 'push'));
+        $storeLine = $ch === 'shopify' && $storeAuto;
+        if ($storeLine) $chPct = $storePct;
 
         $chTarget = $target * ($chPct / 100);
-        $chBudget = $chROAS > 0 ? $chTarget / $chROAS : 0;
+        $chBudget = $chROAS > 0 && !$storeLine ? $chTarget / $chROAS : 0;
 
         $cSalesR = $channelActualSales[$ch] ?? 0;
         $cSpendR = $channelActualSpend[$ch] ?? 0;
@@ -486,7 +505,9 @@ function computeMonth(array $month, array $dayRows): array {
             'spendLeft'       => $spendLeft,
             'revenueLeft'     => $revenueLeft,
             'channelSummary'  => $chSummary,
-            'activeChannels'  => $activeChannels
+            'activeChannels'  => $activeChannels,
+            'fromStore'       => isset($activeChannels['shopify']),
+            'daysWithoutGross'=> $noGross
         ]
     ];
 }
@@ -543,6 +564,7 @@ function getAggregatedPeriod(string $brandId, array $yearMonths): array {
     $aggregatedChannels = [];
     
     foreach ($months as $m) {
+        $offset = $aggregatedMonth['total_days'];
         $aggregatedMonth['total_days'] += (int)$m['total_days'];
         $aggregatedMonth['revenue_target'] += (float)$m['revenue_target'];
         $mBudget = (float)($m['overall_roas'] > 0 ? $m['revenue_target'] / $m['overall_roas'] : 0);
@@ -559,7 +581,6 @@ function getAggregatedPeriod(string $brandId, array $yearMonths): array {
         }
         
         $dayRows = dbAll('SELECT * FROM budget_days WHERE month_id=? ORDER BY day_number', [$m['id']]);
-        $offset = count($allDayRows);
         foreach ($dayRows as $dr) {
             $dr['day_number'] += $offset;
             $allDayRows[] = $dr;
@@ -571,6 +592,41 @@ function getAggregatedPeriod(string $brandId, array $yearMonths): array {
     
     $computed = computeMonth($aggregatedMonth, $allDayRows);
     return array_merge(['month' => $aggregatedMonth], $computed);
+}
+
+function budgetYesterday(): string { return (new DateTime('yesterday', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d'); }
+
+/**
+ * The dates to pull for a brand's month, or null when nothing is due. Claims the work, so two people
+ * opening the tracker together do not pull the same brand twice.
+ *  - missing days (or Shopify days without gross sales) are pulled from the first gap;
+ *  - the last 7 days are pulled again once a day, because Meta and Google keep crediting late sales;
+ *  - a pull that had a problem is tried again after 3 hours.
+ */
+function budgetDue(array $brand, string $ym, bool $force): ?array {
+    $api = apiConnectedChannels($brand); if (!$api) return null;
+    $yest = budgetYesterday(); $first = "$ym-01"; $last = min(date('Y-m-t', strtotime($first)), $yest);
+    if ($first > $last) return null;
+    $s = dbGet('SELECT * FROM budget_sync WHERE brand_id=? AND ym=?', [$brand['id'], $ym]);
+    $have = [];
+    foreach (dbAll('SELECT d.day_number,d.channels_json FROM budget_days d JOIN budget_months m ON m.id=d.month_id WHERE m.brand_id=? AND m.year=? AND m.month=?', [$brand['id'], (int)substr($ym, 0, 4), (int)substr($ym, 5)]) as $r) {
+        $c = json_decode($r['channels_json'] ?? '', true) ?: [];
+        if (!in_array('shopify', $api, true) || isset($c['shopify']['gross'])) $have[(int)$r['day_number']] = true;
+    }
+    $gap = null; for ($d = 1; $d <= (int)substr($last, 8); $d++) if (!isset($have[$d])) { $gap = sprintf('%s-%02d', $ym, $d); break; }
+    $recent = date('Y-m-d', strtotime("$yest -6 days")); $ist = fn($utc) => (new DateTime($utc, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('Asia/Kolkata'))->format('Y-m-d');
+    if ($force) $start = $first;
+    else {
+        $live = $last === $yest;   // the month still receiving late credit
+        $fresh = $s && $s['done_at'] && $s['note'] === '' && $ist($s['done_at']) > $yest;
+        if ($gap === null && ($fresh || !$live)) return null;
+        $start = $live ? min($gap ?? $recent, $recent) : $gap;
+        if ($start < $first && !dbGet('SELECT id FROM budget_months WHERE brand_id=? AND year=? AND month=?', [$brand['id'], (int)substr($start, 0, 4), (int)substr($start, 5, 2)])) $start = $first;
+    }
+    dbRun("INSERT IGNORE INTO budget_sync (brand_id,ym,note) VALUES (?,?,'')", [$brand['id'], $ym]);
+    $q = db()->prepare('UPDATE budget_sync SET tried_at=? WHERE brand_id=? AND ym=? AND (tried_at IS NULL OR tried_at<?)');
+    $q->execute([gmdate('Y-m-d H:i:s'), $brand['id'], $ym, gmdate('Y-m-d H:i:s', time() - ($force ? 60 : 10800))]);
+    return $q->rowCount() ? [$start, $last] : null;
 }
 
 // ════════════════════════════════════════════════════════════
@@ -604,15 +660,10 @@ if ($method === 'GET' && $action === 'dashboard') {
         if (!$month) { $result[] = ['brand'=>$b,'month'=>null,'summary'=>null,'todayFlags'=>[],'hasAlerts'=>false,'hasWarnings'=>false]; continue; }
         $dayRows  = dbAll('SELECT * FROM budget_days WHERE month_id=? ORDER BY day_number', [$month['id']]);
         $computed = computeMonth($month, $dayRows);
-        // Match today by entered date OR by calendar day_number (works even if user skipped date field)
-        $todayNum   = (int)date('j');
-        $todayDate  = date('Y-m-d');
-        $todayFlags = [];
-        foreach ($computed['days'] as $day) {
-            $byDate = ($day['day_date'] && substr($day['day_date'],0,10) === $todayDate);
-            $byNum  = ($day['day_number'] === $todayNum);
-            if ($byDate || $byNum) { $todayFlags = $day['flags']; break; }
-        }
+        // Alerts come from yesterday, the last full day: numbers fill in up to then.
+        $yest = budgetYesterday(); $todayFlags = [];
+        if (sprintf('%04d-%02d', $month['year'], $month['month']) === substr($yest, 0, 7))
+            foreach ($computed['days'] as $day) if ($day['day_number'] === (int)substr($yest, 8)) { $todayFlags = $day['flags']; break; }
         $curMonth = date('Y-m');
         $hasStrat = (bool)dbGet('SELECT id FROM strategy_generations WHERE brand_id=? AND strategy_month=? LIMIT 1', [$b['id'], $curMonth]);
         
@@ -627,6 +678,21 @@ if ($method === 'GET' && $action === 'dashboard') {
         ];
     }
     json_out(['brands' => $result, 'availableMonths' => $availableMonths]);
+}
+
+// POST refresh: the next brand whose numbers are due from Shopify, Meta and Google. The browser then
+// runs the pull for it. With ?month=ID only that month is looked at; force=1 is the Refresh button.
+if ($method === 'POST' && $action === 'refresh') {
+    $force = !empty($_GET['force']);
+    if ($monthId) {
+        $m = dbGet('SELECT * FROM budget_months WHERE id=?', [$monthId]); $list = $m ? dbAll('SELECT * FROM brands WHERE id=?', [$m['brand_id']]) : [];
+        $ym = $m ? sprintf('%04d-%02d', $m['year'], $m['month']) : '';
+    } else { $list = dbAll('SELECT * FROM brands ORDER BY name'); $ym = substr(budgetYesterday(), 0, 7); $force = false; }
+    foreach (wlToolBrands($list) as $b) {
+        if (!canAccessBrand($user, $b['slug'])) continue;
+        if ($r = budgetDue($b, $ym, $force)) json_out(['next'=>['brand_id'=>$b['id'],'name'=>$b['name'],'start'=>$r[0],'end'=>$r[1]]]);
+    }
+    json_out(['next'=>null]);
 }
 
 // GET brands list
@@ -682,7 +748,13 @@ if ($method === 'POST' && $action === 'months' && $brandId) {
     if (empty($b['channels'])) json_err('channels config required');
     
     // Prevent duplicate month creation for the same brand
-    $existing = dbGet('SELECT id FROM budget_months WHERE brand_id=? AND year=? AND month=?', [$brandId, $b['year'], $b['month']]);
+    $existing = dbGet('SELECT id,created_by,revenue_target FROM budget_months WHERE brand_id=? AND year=? AND month=?', [$brandId, $b['year'], $b['month']]);
+    if ($existing && $existing['created_by'] === 'auto-sync' && (float)$existing['revenue_target'] <= 0) {
+        // The daily fill opened this month to hold its numbers; this gives it its target.
+        dbRun('UPDATE budget_months SET label=?,revenue_target=?,overall_roas=?,channels=?,created_by=? WHERE id=?', [$b['label'],$b['revenue_target'],$b['overall_roas']??5,json_encode($b['channels']),$user['name'],$existing['id']]);
+        auditLog($user['id'],$user['name'],'BUDGET_CREATE_MONTH',$brand['name'].' — '.$b['label']);
+        json_out(['ok'=>true,'id'=>$existing['id']]);
+    }
     if ($existing) {
         json_err('A budget for this month already exists for this brand.', 409);
     }
@@ -719,6 +791,9 @@ if ($method === 'GET' && $action === 'month' && $monthId) {
     if (isset($computed['channels'])) {
         $month['channels'] = $computed['channels'];
     }
+    $br = dbGet('SELECT integrations_json FROM brands WHERE id=?', [$month['brand_id']]) ?: [];
+    $sy = dbGet('SELECT done_at,note FROM budget_sync WHERE brand_id=? AND ym=?', [$month['brand_id'], sprintf('%04d-%02d', $month['year'], $month['month'])]);
+    $computed['sync'] = ['sources'=>apiConnectedChannels($br), 'done_at'=>$sy['done_at'] ?? null, 'note'=>$sy['note'] ?? ''];
     json_out(array_merge(['month'=>$month],$computed));
 }
 // PUT save day data

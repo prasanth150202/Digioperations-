@@ -417,12 +417,14 @@ async function renderDashboard() {
     filterEl.innerHTML = opts;
   }
   
+  if (CU.role === 'superadmin' || (CU.pages || []).includes('budget')) budgetFill(() => { if (curPage === 'dashboard') renderDashboard(); });
+
   // KPI Grid (Visible to Admins only)
   const kpiGrid = document.getElementById('dash-kpi-grid');
   let activeAlerts = 0;
   brands.forEach(b => { if (b.todayFlags) activeAlerts += b.todayFlags.length; });
   const onTrack = brands.filter(b => b.summary && b.summary.targetPct >= 80).length;
-  const atRisk = brands.filter(b => b.summary && b.summary.targetPct < 50).length;
+  const atRisk = brands.filter(b => b.summary && b.summary.target > 0 && b.summary.targetPct < 50).length;
 
   if (CU.role === 'user') {
     kpiGrid.style.display = 'none';
@@ -435,7 +437,7 @@ async function renderDashboard() {
       </div>
       <div class="cmd-stat-card">
         <div class="cmd-stat-v">${activeAlerts}</div>
-        <div class="cmd-stat-l" style="color:var(--amber)">Active Alerts Today</div>
+        <div class="cmd-stat-l" style="color:var(--amber)">Alerts Yesterday</div>
       </div>
       <div class="cmd-stat-card">
         <div class="cmd-stat-v">${onTrack}</div>
@@ -3274,8 +3276,33 @@ const BGT_CATEGORY_LABELS = {
   pull: 'Pull (Google)',
   retention: 'Retention (WhatsApp/Mail)',
   marketplace: 'Push Marketplace',
+  store: 'Shopify store',
   social: 'Social'
 };
+
+// ── Daily fill ───────────────────────────────────────────────
+// Opening the dashboard or the tracker pulls whatever is due, one brand after another, in the
+// background. The server decides what is due, so this costs nothing when all is up to date.
+let _budgetFill = null;
+function budgetFill(onDone, monthId, force) {
+  if (_budgetFill && !monthId) { _budgetFill.then(n => { if (n && onDone) onDone(); }); return _budgetFill; }
+  const run = (async () => {
+    let n = 0;
+    for (let i = 0; i < 60; i++) {
+      const r = await api('POST', '/api/budget/refresh' + (monthId ? `?month=${monthId}${force ? '&force=1' : ''}` : '')).catch(() => null);
+      if (!r || !r.next) break;
+      document.querySelectorAll('.bgt-fill').forEach(e => { e.textContent = `Updating ${r.next.name}…`; });
+      const s = await api(`/api/sync.php?brand_id=${r.next.brand_id}&start_date=${r.next.start}&end_date=${r.next.end}&mode=daily`).catch(e => { if (force) showToast(e.message); return null; });
+      if (s) n++;
+      if (monthId) break;
+    }
+    document.querySelectorAll('.bgt-fill').forEach(e => { e.textContent = ''; });
+    return n;
+  })();
+  if (!monthId) { _budgetFill = run; run.finally(() => { _budgetFill = null; }); }
+  run.then(n => { if (n && onDone) onDone(); });
+  return run;
+}
 
 // ── Nav entry ────────────────────────────────────────────────
 async function initBudget() {
@@ -3288,6 +3315,7 @@ async function bgtLoadDashboard() {
   if (!r) return;
   bgtState.brands = r.brands || [];
   renderBgtDashboard(r.brands || []);
+  budgetFill(async () => { if (document.getElementById('bgt-dashboard-view').style.display === 'none') return; const x = await api('/api/budget/dashboard'); if (x) { bgtState.brands = x.brands || []; renderBgtDashboard(bgtState.brands); } });
 
   // Show new brand button for managers+
   const u = window.currentUser;
@@ -3385,11 +3413,29 @@ async function bgtLoadMonth(monthId) {
 
   renderBgtSummary(data);
   renderBgtFlags(data);
+  renderBgtFill(data);
   
   renderBgtTable(data);
   setTimeout(() => {
     renderBgtChart(data);
   }, 50);
+}
+
+/** Where the month's numbers come from, when they were last filled, and the Refresh button. */
+function renderBgtFill(data) {
+  const el = document.getElementById('bgt-fill-row'), sy = data.sync || {}, s = data.summary || {}, id = data.month.id;
+  if (!el) return;
+  const names = (sy.sources || []).map(x => ({ shopify: 'Shopify', meta: 'Meta', google: 'Google Ads' }[x])), store = (sy.sources || []).includes('shopify') || s.fromStore;
+  const when = sy.done_at ? new Date(sy.done_at.replace(' ', 'T') + 'Z').toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+  el.innerHTML = `<div style="flex:1;min-width:240px">
+      <div>${names.length ? `Filled automatically up to yesterday from ${names.join(', ').replace(/, ([^,]*)$/, ' and $1')}.${when ? ` Last updated ${when}.` : ''}` : 'This brand has no connections, so its numbers are typed in. Add them under Admin, Brands, Connections.'} <b class="bgt-fill" style="color:var(--blue)"></b></div>
+      ${store ? '<div style="color:var(--mid);margin-top:2px">Total sales is Shopify gross sales plus marketplaces. Meta and Google sales are what each platform claims, so they are shown but not added.</div>' : ''}
+      ${s.daysWithoutGross ? `<div style="color:var(--mid);margin-top:2px">${s.daysWithoutGross} day${s.daysWithoutGross > 1 ? 's' : ''} still use${s.daysWithoutGross > 1 ? '' : 's'} Shopify total sales, because gross sales has not been pulled for ${s.daysWithoutGross > 1 ? 'them' : 'it'}.</div>` : ''}
+      ${sy.note ? `<div style="color:var(--red);margin-top:2px">${escapeHtml(sy.note)}</div>` : ''}</div>
+    ${names.length ? `<button class="btn sm" id="bgt-refresh-btn">Refresh</button>` : ''}`;
+  const reload = () => { if (bgtState.currentMonth && bgtState.currentMonth.id === id) bgtLoadMonth(id); }, btn = document.getElementById('bgt-refresh-btn');
+  if (btn) btn.onclick = async () => { btn.disabled = true; btn.textContent = 'Refreshing…'; const n = await budgetFill(reload, id, true); if (!n) { btn.disabled = false; btn.textContent = 'Refresh'; showToast('Nothing new to pull yet. Try again in a minute.'); } };
+  if (names.length) budgetFill(reload, id);
 }
 
 function renderBgtFlags(data) {
@@ -3587,6 +3633,10 @@ function renderBgtSummary(data) {
       borderL = 'var(--amber)';
     }
     
+    // The store has no ad budget of its own, so its card is only about sales.
+    const isStore = ch === 'shopify' && !(cs.budget > 0) && !(spendVal > 0);
+    if (isStore) { const due = cs.target / totalDays * daysEntered, low = cs.target > 0 && salesVal < due * 0.9; paceStatus = cs.target > 0 ? (low ? 'Behind target' : 'On target') : 'Website sales'; statusClass = low ? 'warn' : 'good'; borderL = low ? 'var(--amber)' : 'var(--green)'; }
+
     // Target ROAS Performance
     let roasClass = 'good';
     let roasText = 'Healthy';
@@ -3621,19 +3671,19 @@ function renderBgtSummary(data) {
             <div style="width:${Math.min(100, salesPct)}%; height:100%; background:var(--blue); border-radius:3px"></div>
           </div>
           
-          <div style="display:flex; justify-content:space-between; margin-top:4px">
+          ${isStore ? '' : `<div style="display:flex; justify-content:space-between; margin-top:4px">
             <span>Budget Burned:</span>
             <span style="font-weight:700; color:var(--dark)">₹${fmtN(spendVal)} / ₹${fmtN(cs.budget)}</span>
           </div>
           <div style="height:6px; background:var(--border); border-radius:3px; overflow:hidden">
             <div style="width:${Math.min(100, spendPct)}%; height:100%; background:${color}; border-radius:3px"></div>
-          </div>
+          </div>`}
         </div>
         
-        <div style="margin-top:6px; padding-top:8px; border-top:1px dashed var(--border); display:flex; justify-content:space-between; align-items:center">
+        ${isStore ? '' : `<div style="margin-top:6px; padding-top:8px; border-top:1px dashed var(--border); display:flex; justify-content:space-between; align-items:center">
           <span style="font-size:10.5px; color:var(--mid)">ROAS Target: <strong>${cs.roasTarget}x</strong></span>
           <span style="font-size:11.5px; font-weight:800; color:${roasClass==='good'?'var(--green)':'var(--red)'}">${cs.roas !== null ? cs.roas.toFixed(2) + 'x (' + roasText + ')' : 'No Spend'}</span>
-        </div>
+        </div>`}
       </div>
     `;
   });
@@ -3655,11 +3705,11 @@ function renderBgtSummary(data) {
       <div style="display:flex; justify-content:space-between; align-items:center; flex:1">
         <div>
           <div style="font-size:20px;font-weight:800;color:var(--fg)">₹${fmtN(target)}</div>
-          <div style="font-size:10.5px;color:var(--mid);margin-top:2px">Target Expectations</div>
+          <div style="font-size:10.5px;color:var(--mid);margin-top:2px">${target > 0 ? 'Target Expectations' : 'No target set. Use Edit Settings.'}</div>
         </div>
         <div style="text-align:right">
           <div style="font-size:20px;font-weight:800;color:var(--blue)">₹${fmtN(achieved)}</div>
-          <div style="font-size:10.5px;color:var(--mid);margin-top:2px">Achieved (${((achieved/target)*100).toFixed(1)}%)</div>
+          <div style="font-size:10.5px;color:var(--mid);margin-top:2px">Achieved${target > 0 ? ` (${((achieved/target)*100).toFixed(1)}%)` : ''}</div>
         </div>
       </div>
     </div>
@@ -3706,6 +3756,7 @@ function renderBgtSummary(data) {
 
 function getChannelCategory(ch, cs) {
   if (cs && cs.category) return cs.category;
+  if (ch === 'shopify') return 'store';
   if (ch === 'meta') return 'push';
   if (ch === 'google') return 'pull';
   if (ch === 'email' || ch === 'whatsapp' || ch === 'push_notifications' || ch === 'ret') return 'retention';
@@ -4070,7 +4121,7 @@ function bgtClickDay(dayNum) {
     if (!card) return;
     makeApiReadOnly(card, card.firstElementChild);
     if (!card.querySelector('.api-lock-note')) {
-      card.insertAdjacentHTML('beforeend', '<div class="api-lock-note" style="font-size:10.5px;color:var(--mid);margin-top:6px">Filled automatically by the sync. To correct it, run a sync for this day.</div>');
+      card.insertAdjacentHTML('beforeend', '<div class="api-lock-note" style="font-size:10.5px;color:var(--mid);margin-top:6px">Filled automatically by the sync. To correct it, press Refresh on the month.</div>');
     }
   });
   

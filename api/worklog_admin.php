@@ -77,6 +77,7 @@ if ($action === 'merge') {
         json_out(['name'=>$a['name'],'counts'=>$c,'months'=>array_map(fn($m) => ['label'=>$m['label'],'days'=>(int)$m['stay']['days'],'other'=>(int)$m['go']['days'],'added'=>count($m['fill'])], wlMergeMonths($keep, $drop))]);
     }
     if ($method === 'POST') {
+        dbRun('DELETE FROM budget_sync WHERE brand_id=?', [$drop]);   // only says when it was last filled
         $tables = wlBrandTables();
         wlTx(function () use ($keep, $drop, $a, $b, $ia, $ib, $tables, $user) {
             foreach ([$keep, $drop] as $x) if (!dbGet('SELECT id FROM brands WHERE id=? FOR UPDATE', [$x])) json_err('This client was already merged', 409);

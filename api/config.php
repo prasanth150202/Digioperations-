@@ -511,6 +511,40 @@ function apiConnectedChannels(array $brand): array {
     return $out;
 }
 
+// ── Daily totals ─────────────────────────────────────────────
+// Shopify already holds every website order, whichever ad brought it. Meta and Google each report
+// the sales they claim, so adding those to Shopify counts the same order two or three times.
+// A day's total is therefore Shopify's gross sales plus the channels that sell outside the store.
+// A day without a Shopify figure (no store connected, or typed by hand) adds up its channels.
+const OUTSIDE_STORE_CHANNELS = ['mp','marketplace','amazon','flipkart','myntra','ajio','nykaa','meesho','blinkit','zepto','instamart','jiomart','firstcry','tatacliq','offline','retail','stores'];
+
+function channelInTotal(string $ch, bool $hasStore, array $cfg = []): bool {
+    return !$hasStore || $ch === 'shopify' || ($cfg['category'] ?? '') === 'marketplace' || in_array(strtolower($ch), OUTSIDE_STORE_CHANNELS, true);
+}
+
+/** Shopify's figure for the tracker: gross sales where the sync has it, else what is saved. */
+function shopifyGross(array $channels): ?float {
+    $v = $channels['shopify']['gross'] ?? $channels['shopify']['sales'] ?? null;
+    return $v === null || $v === '' ? null : (float)$v;
+}
+
+/** One budget_days row => ['sales' => ?float, 'spend' => ?float], counting every order once. */
+function budgetDayTotals(array $row, array $config = []): array {
+    $ch = json_decode($row['channels_json'] ?? '', true) ?: [];
+    // Old columns count only for a channel the day's channel data doesn't have.
+    foreach (['meta'=>['meta'],'google'=>['google'],'mp'=>['amazon','flipkart','mp','marketplace'],'ret'=>['email','whatsapp','push_notifications','ret','retention']] as $col => $keys)
+        if ((($row[$col.'_sales'] ?? null) !== null || ($row[$col.'_spend'] ?? null) !== null) && !array_intersect($keys, array_keys($ch)))
+            $ch[$col] = ['sales'=>$row[$col.'_sales'], 'spend'=>$row[$col.'_spend']];
+    $store = shopifyGross($ch); $sales = $spend = null;
+    foreach ($ch as $k => $v) {
+        if (!is_array($v)) continue;
+        $s = $k === 'shopify' ? $store : ($v['sales'] ?? null);
+        if ($s !== null && $s !== '' && channelInTotal((string)$k, $store !== null, $config[$k] ?? [])) $sales += (float)$s;
+        if (($v['spend'] ?? null) !== null && $v['spend'] !== '') $spend += (float)$v['spend'];
+    }
+    return ['sales'=>$sales, 'spend'=>$spend];
+}
+
 /**
  * A day typed into the budget grid, merged with what is saved for that day: the brand's API
  * channels keep their synced numbers (whatever was typed), every other channel takes the typed

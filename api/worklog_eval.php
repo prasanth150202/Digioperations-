@@ -113,15 +113,14 @@ function wlAreas(array $p, array $s, array $kpis = []): array {
 /** Sales against target for the days with sales entered in the Budget Tracker. */
 function wlClientResults(array $ids, string $f, string $t): array {
     if (!$ids) return []; $o = $seen = [];
-    foreach (dbAll('SELECT m.id,m.brand_id,m.year,m.month,m.total_days,m.revenue_target,b.name FROM budget_months m JOIN brands b ON b.id=m.brand_id WHERE m.revenue_target>0 AND m.year*100+m.month BETWEEN ? AND ? AND m.brand_id IN ('.wlIn($ids).')', array_merge([(int)date('Ym', strtotime($f)), (int)date('Ym', strtotime($t))], $ids)) as $m) {
+    foreach (dbAll('SELECT m.id,m.brand_id,m.year,m.month,m.total_days,m.revenue_target,m.channels,b.name FROM budget_months m JOIN brands b ON b.id=m.brand_id WHERE m.revenue_target>0 AND m.year*100+m.month BETWEEN ? AND ? AND m.brand_id IN ('.wlIn($ids).')', array_merge([(int)date('Ym', strtotime($f)), (int)date('Ym', strtotime($t))], $ids)) as $m) {
         $once = $m['brand_id'].$m['year'].'-'.$m['month']; if (isset($seen[$once])) continue; $seen[$once] = true;   // the same month entered twice counts once
         foreach (dbAll('SELECT * FROM budget_days WHERE month_id=?', [$m['id']]) as $d) {
             $date = sprintf('%04d-%02d-%02d', $m['year'], $m['month'], $d['day_number']); if ($date < $f || $date > $t) continue;
-            $ch = json_decode($d['channels_json'] ?? '', true) ?: []; $sales = array_filter(array_map(fn($c) => is_array($c) ? ($c['sales'] ?? null) : null, $ch), fn($x) => $x !== null);
-            foreach (['meta'=>['meta'],'google'=>['google'],'mp'=>['amazon','flipkart','mp'],'ret'=>['email','whatsapp','push_notifications','ret']] as $col => $keys) if ($d[$col.'_sales'] !== null && !array_intersect($keys, array_keys($ch))) $sales[] = $d[$col.'_sales'];
-            if (!$sales) continue;
+            $sales = budgetDayTotals($d, json_decode($m['channels'] ?? '', true) ?: [])['sales'];   // as the Budget Tracker totals the day
+            if ($sales === null) continue;
             $o[$m['brand_id']] ??= ['name'=>$m['name'],'sales'=>0.0,'target'=>0.0,'days'=>0];
-            $o[$m['brand_id']]['sales'] += array_sum($sales); $o[$m['brand_id']]['target'] += $m['revenue_target'] / max(1, (int)$m['total_days']); $o[$m['brand_id']]['days']++;
+            $o[$m['brand_id']]['sales'] += $sales; $o[$m['brand_id']]['target'] += $m['revenue_target'] / max(1, (int)$m['total_days']); $o[$m['brand_id']]['days']++;
         }
     }
     foreach ($o as &$x) { $x['pct'] = round($x['sales'] / $x['target'] * 100); $x['sales'] = round($x['sales']); $x['target'] = round($x['target']); }

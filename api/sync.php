@@ -36,11 +36,13 @@ if (php_sapi_name() === 'cli') {
     $mode = $_GET['mode'] ?? '';
 
     if (!$slug) json_err('Brand slug required');
-    if (!canAccessBrand($user, $slug)) json_err('Access denied', 403);
-    
+
     // Support lookup by ID or slug
     $brand = dbGet('SELECT * FROM brands WHERE slug=? OR id=?', [$slug, $slug]);
+    // Checked on the brand's short name: people's access lists hold that, and the app may send the id.
+    if (!canAccessBrand($user, $brand['slug'] ?? $slug)) json_err('Access denied', 403);
     if (!$brand) json_err('Brand not found', 404);
+    session_write_close();   // a pull takes up to a minute; without this every other page would wait for it
 }
 
 // ── GET CONFIGURATION TOKENS ──
@@ -409,11 +411,12 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
     $sub = $int['shopify_subdomain'];
     // Only the fields read below — a full order payload is ~10 KB, so a month of orders was
     // tens of MB. mode=daily leaves out the product / region / attribution fields too.
-    $orderFields = 'id,created_at,cancelled_at,subtotal_price,total_price,customer'
+    $orderFields = 'id,created_at,cancelled_at,subtotal_price,total_price,total_line_items_price,total_tax,taxes_included,customer'
         . ($dailyOnly ? '' : ',line_items,shipping_address,billing_address,landing_site,referring_site');
     $url = "https://{$sub}.myshopify.com/admin/api/2025-01/orders.json?status=any&fields={$orderFields}&created_at_min={$startDate}T00:00:00%2B05:30&created_at_max={$endDate}T23:59:59%2B05:30&limit=250";
     
     $orders = [];
+    $ordersComplete = true;
     while ($url) {
         $ch = curl_init($url);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -440,6 +443,7 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
             if (is_array($errMsg)) $errMsg = json_encode($errMsg);
             $syncWarnings[] = "Shopify refused the order request (HTTP {$status}" . ($errMsg !== '' ? ': ' . substr((string)$errMsg, 0, 120) : '') . ')'
                 . ($orders ? ' partway through, so some orders are missing' : '') . '. Website sales and orders were not fully updated.';
+            $ordersComplete = false;
             break;
         }
 
@@ -622,6 +626,10 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
         }
     }
     if (db()->inTransaction()) db()->commit();
+
+    // Gross sales per day, for the Budget Tracker. Null (keep what is saved) when it can't be trusted.
+    $shopifyGross = shopifyDailyGrossFromQL($sub, $shopifyToken, $startDate, $endDate)
+        ?? ($ordersComplete ? shopifyDailyGrossFromOrders($orders, $startDate, $endDate) : null);
 
     // ── Website sales = Shopify "Total sales" ──
     // Products after discounts, plus shipping and tax, minus cancellations and returns on the day
@@ -1564,7 +1572,8 @@ foreach ($dates as $date) {
     $monthId = $monthIdFor($date);
 
     // 1. Get or create budget day row
-    $dayRow = dbGet('SELECT id, channels_json, entered_by FROM budget_days WHERE month_id=? AND day_date=?', [$monthId, $date]);
+    // A day typed without its date is still that day: found by its number.
+    $dayRow = dbGet('SELECT id, channels_json, entered_by FROM budget_days WHERE month_id=? AND (day_date=? OR day_number=?) ORDER BY day_number=? DESC LIMIT 1', [$monthId, $date, (int)date('j', strtotime($date)), (int)date('j', strtotime($date))]);
 
     // When sync runs, refresh API-connected channels (shopify, meta, google) in $existingChannels,
     // while preserving any manual channels (email_marketing, whatsapp, marketplace, retention) intact.
@@ -1592,7 +1601,10 @@ foreach ($dates as $date) {
     $shopifyOrders = 0;
     $customersAcquired = 0;
     
+    // A day with no orders is a real zero once Shopify has answered.
+    if (isset($shopifyGross[$date]) && !isset($shopifyDaily[$date])) $shopifyDaily[$date] = ['sales' => 0, 'orders' => 0, 'new_cust' => 0];
     if (isset($shopifyDaily[$date])) {
+        $gross = $shopifyGross[$date] ?? $existingChannels['shopify']['gross'] ?? null;
         $shopifySales = $shopifyDaily[$date]['sales'];
         $shopifyOrders = $shopifyDaily[$date]['orders'];
         $customersAcquired = $shopifyDaily[$date]['new_cust'];
@@ -1603,7 +1615,7 @@ foreach ($dates as $date) {
             'conversions' => $shopifyOrders,
             'customers_acquired' => $customersAcquired,
             'roas' => 0.0
-        ];
+        ] + ($gross === null ? [] : ['gross' => $gross]);
     }
     
     // Meta Ads daily values
@@ -1658,7 +1670,7 @@ foreach ($dates as $date) {
     $dayNum = date('j', strtotime($date));
     
     if ($dayRow) {
-        dbRun('UPDATE budget_days SET channels_json=? WHERE id=?', [$chJson, $dayRow['id']]);
+        dbRun('UPDATE budget_days SET channels_json=?, day_date=COALESCE(day_date,?) WHERE id=?', [$chJson, $date, $dayRow['id']]);
     } else {
         // budget_days has no spend_real/sales_real/conversions_real columns (those don't exist —
         // real per-channel numbers live entirely in channels_json, which is what aggregateStats()
@@ -1709,6 +1721,10 @@ foreach (($metaSyncErrors ?? []) as $acct => $msgs) {
         $warnings[] = "Meta account {$acct}: {$msg}";
     }
 }
+
+// When each month was last filled, for the Budget Tracker.
+if ($dates) foreach (array_unique(array_map(fn($d) => substr($d, 0, 7), $dates)) as $ym)
+    dbRun('INSERT INTO budget_sync (brand_id,ym,done_at,note) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE done_at=VALUES(done_at),note=VALUES(note)', [$brand['id'], $ym, gmdate('Y-m-d H:i:s'), mb_substr(implode(' ', $warnings), 0, 900)]);
 
 $outData = [
     'ok' => true,

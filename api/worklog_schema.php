@@ -2,7 +2,7 @@
 // Work Log: roles, seed catalogue, tables and access rules. Loaded by config.php.
 // Tables are created once (settings.wl_schema holds the version), never dropped or altered destructively.
 
-const WL_SCHEMA_VERSION = '5';
+const WL_SCHEMA_VERSION = '6';
 
 // Job roles. `app` and `pages` are the defaults given to a new login; an admin can change them per person.
 // `scope`: whose logs the role may see besides its own and the people it reviews.
@@ -79,6 +79,8 @@ function wlMigrate(PDO $pdo): void {
             "wl_targets (subject VARCHAR(50) NOT NULL, metric VARCHAR(170) NOT NULL, target DECIMAL(14,2) NOT NULL, updated_by VARCHAR(255) NOT NULL DEFAULT '', updated_at DATETIME NOT NULL, PRIMARY KEY (subject,metric))",
             "wl_requests (id VARCHAR(36) PRIMARY KEY, name VARCHAR(255) NOT NULL, email VARCHAR(255) NOT NULL, password VARCHAR(255) NOT NULL DEFAULT '', job_role VARCHAR(40) NOT NULL, status VARCHAR(12) NOT NULL DEFAULT 'pending', ip VARCHAR(64) NOT NULL DEFAULT '', created_at DATETIME NOT NULL, decided_by VARCHAR(255) NOT NULL DEFAULT '', decided_at DATETIME NULL, KEY idx_wlrq (status,created_at), KEY idx_wlrq_email (email(100)))",
             "wl_merges (id VARCHAR(36) PRIMARY KEY, kept_id VARCHAR(36) NOT NULL, removed_id VARCHAR(36) NOT NULL, name VARCHAR(255) NOT NULL, backup_json LONGTEXT NOT NULL, done_by VARCHAR(255) NOT NULL DEFAULT '', done_at DATETIME NOT NULL)",
+            // v6: when each brand's month was last filled from Shopify, Meta and Google
+            "budget_sync (brand_id VARCHAR(36) NOT NULL, ym CHAR(7) NOT NULL, tried_at DATETIME NULL, done_at DATETIME NULL, note VARCHAR(1000) NOT NULL DEFAULT '', PRIMARY KEY (brand_id,ym))",
         ] as $def) $pdo->exec("CREATE TABLE IF NOT EXISTS $def $t");
         // v3: work and time approval per entry, weekly evaluations and the approval chain
         $add = function (string $table, array $defs) use ($pdo) {
@@ -93,6 +95,8 @@ function wlMigrate(PDO $pdo): void {
         $add('wl_logs', ['kind'=>"VARCHAR(10) NOT NULL DEFAULT 'new'",'redo_own'=>'TINYINT(1) NULL']);
         $pdo->exec("UPDATE wl_logs SET kind='redo' WHERE is_rework=1 AND kind='new'");
         $pdo->exec('UPDATE wl_categories SET active=0 WHERE is_rework=1');
+
+        $add('wl_clients', ['inactive_at'=>'DATETIME NULL','inactive_by'=>"VARCHAR(255) NOT NULL DEFAULT ''"]);
 
         $unit = $pdo->prepare('INSERT IGNORE INTO wl_units (id,label) VALUES (?,?)');
         $cat  = $pdo->prepare('INSERT IGNORE INTO wl_categories (id,job_role,name,time_only,is_rework,sort_order) VALUES (?,?,?,?,?,?)');
@@ -171,7 +175,7 @@ function wlPerms(array $user): array {
     $scope = $me ? (WL_ROLES[$me['job_role']]['scope'] ?? 'self') : 'self';
     $reviews = (bool)dbGet('SELECT user_id FROM wl_people WHERE reviewer_id=? OR fallback_reviewer_id=? LIMIT 1', [$user['id'], $user['id']]);
     return ['log'=>(bool)$me, 'team'=>$super || $reviews || $scope !== 'self', 'clients'=>$super || $scope !== 'self' || ($me && $me['job_role'] === 'executionist'),
-            'perf'=>$super || $reviews || $scope !== 'self', 'setup'=>$super, 'requests'=>$super ? (int)dbGet("SELECT COUNT(*) c FROM wl_requests WHERE status='pending'")['c'] : 0, 'cost'=>$super || ($me && $me['cost_access'])];
+            'perf'=>$super || $reviews || $scope !== 'self', 'setup'=>$super, 'brands'=>$super || ($me && in_array($me['job_role'], ['growth_head','digital_lead'], true)), 'requests'=>$super ? (int)dbGet("SELECT COUNT(*) c FROM wl_requests WHERE status='pending'")['c'] : 0, 'cost'=>$super || ($me && $me['cost_access'])];
 }
 /** Slugs of clients that exist only for the Work Log; the marketing tools leave them out. */
 function wlHiddenSlugs(): array {
