@@ -244,6 +244,12 @@ function aggregateStats(string $brandId, string $start, string $end): array {
             $channels[$chName]['customers_acquired']  += $cust;
             $channels[$chName]['clicks']              += $clk;
             $channels[$chName]['impressions']         += $imp;
+            // Shopify gross sales, kept beside total sales. One day without it makes the sum unknown.
+            if ($chName === 'shopify') {
+                $g = $data['gross'] ?? null;
+                $sum = array_key_exists('gross', $channels[$chName]) ? $channels[$chName]['gross'] : 0.0;
+                $channels[$chName]['gross'] = ($g === null || $sum === null) ? null : $sum + (float)$g;
+            }
 
             $totals['spend']             += $sp;
             $totals['revenue']            += $rev;
@@ -274,6 +280,22 @@ function aggregateStats(string $brandId, string $start, string $end): array {
         'totals' => $totals,
         'days_count' => count($rows)
     ];
+}
+
+/**
+ * Weekly reports show Shopify gross sales, so returns of older orders don't pull a good week down.
+ * Swaps it in as the store's revenue for both weeks, or for neither when either week has a day
+ * without it: gross in one week against total sales in the other would be a false comparison.
+ * Returns true when gross sales is used.
+ */
+function useGrossStoreSales(array &$cur, array &$prev): bool {
+    $ok = isset($cur['shopify']['gross']) && (!isset($prev['shopify']) || isset($prev['shopify']['gross']));
+    foreach ([&$cur, &$prev] as &$side) {
+        if (!isset($side['shopify'])) continue;
+        if ($ok) $side['shopify']['revenue'] = round($side['shopify']['gross'], 2);
+        unset($side['shopify']['gross']);
+    }
+    return $ok;
 }
 
 // Channels that are not ad accounts. Shopify and the marketplace are storefront totals that already
@@ -317,6 +339,7 @@ function apiChannelTotals(array $brand, array $apiChannels, string $start, strin
             $c = (int)($row['c'] ?? 0);
         }
         $out['shopify']['customers'] = $c;
+        $out['shopify']['gross'] = $stats['channels']['shopify']['gross'] ?? null;
         // New people who entered details at checkout but didn't buy (null if Shopify refused).
         $out['shopify']['abandoned_new'] = $creds ? shopifyNewAbandoned($creds['sub'], $creds['token'], $start, $end) : null;
     }
@@ -488,6 +511,7 @@ function weeklyNarrative(string $brandName, array $reportData): array {
     $facts = "Brand: {$brandName}\nWeek: {$reportData['period_start']} to {$reportData['period_end']} (previous week: "
         . ($reportData['prev_period']['start'] ?? '?') . " to " . ($reportData['prev_period']['end'] ?? '?') . ")\n\n";
     $facts .= "WEBSITE SALES — all sales on the {$siteName}, ads included:\n";
+    if (($reportData['sales_basis'] ?? '') === 'gross') $facts .= "(Website sales are Shopify gross sales: before discounts, returns, shipping and tax. Average order value and overall ROAS use the same figure. Never call them net sales or money received.)\n";
     $facts .= "- Website sales: {$inr($sRev)} (last week {$inr($psRev)}, {$chg($sRev, $psRev)})\n";
     $facts .= "- Website orders: " . number_format($sOrd) . " (last week " . number_format($psOrd) . ", {$chg($sOrd, $psOrd)})\n";
     if ($sOrd > 0) $facts .= "- Average order value: {$inr($sRev / $sOrd)}" . ($psOrd > 0 ? " (last week {$inr($psRev / $psOrd)})" : '') . "\n";
@@ -884,6 +908,10 @@ if ($method === 'GET' && $action === 'range_stats') {
             $out[$side]['channels']['shopify']['abandoned_new'] = $creds ? shopifyNewAbandoned($creds['sub'], $creds['token'], $s, $e) : null;
         }
     }
+    if (($_GET['type'] ?? '') === 'weekly') {
+        $out['sales_basis'] = useGrossStoreSales($out['current']['channels'], $out['previous']['channels']) ? 'gross' : 'total';
+        foreach (['current', 'previous'] as $side) $out[$side]['totals'] = refreshPeriodNumbers(['channels' => $out[$side]['channels']])['totals'];
+    }
     json_out($out);
 }
 
@@ -956,6 +984,7 @@ if ($method === 'POST' && $action === 'create') {
     // the monthly form the team fills in (api/manual-input.php).
     $dataSources = [];
     $syncGaps = [];
+    $grossSales = false;
     $ownedMedia = [];
     $prevOwnedMedia = [];
     // Weekly reports follow the same rule as the monthly deck: a connected channel's numbers are the
@@ -965,6 +994,7 @@ if ($method === 'POST' && $action === 'create') {
     if ($isMonthly || $apiChannels) {
         $apiCur = apiChannelTotals($brand, $apiChannels, $startDate, $endDate);
         $apiPrev = apiChannelTotals($brand, $apiChannels, $prevStartDateStr, $prevEndDateStr);
+        if (!$isMonthly) $grossSales = useGrossStoreSales($apiCur['channels'], $apiPrev['channels']);
         $unit = $isMonthly ? 'month' : 'week';
         if ($apiChannels && $apiCur['days_synced'] < $apiCur['days']) $syncGaps[] = "this {$unit} has synced data for {$apiCur['days_synced']} of {$apiCur['days']} days";
         if ($apiChannels && $apiPrev['days_synced'] < $apiPrev['days']) $syncGaps[] = "last {$unit} has synced data for {$apiPrev['days_synced']} of {$apiPrev['days']} days";
@@ -1058,6 +1088,8 @@ if ($method === 'POST' && $action === 'create') {
         'comparisons' => $comparisons,
         // Where website sales come from, so the client page can label them: 'shopify' or 'custom'.
         'website_source' => ((json_decode($brand['integrations_json'] ?? '{}', true) ?: [])['website_source'] ?? '') === 'custom' ? 'custom' : 'shopify',
+        // 'gross' = Shopify gross sales; 'total' = Shopify total sales, or typed in.
+        'sales_basis' => $grossSales ? 'gross' : 'total',
         'prev_period' => [
             'start' => $prevStartDateStr,
             'end' => $prevEndDateStr,

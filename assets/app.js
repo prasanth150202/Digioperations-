@@ -5346,7 +5346,7 @@ function weeklyManualRowHtml(side, chName, vals) {
     const title = custom ? 'Website sales · custom website' : 'Website sales · Shopify';
     const hint = custom
       ? 'Type in the website’s figures for this week. Customers and sessions are optional.'
-      : 'Filled in by the Shopify pull. Check before generating.';
+      : 'Shopify gross sales, before discounts and returns. Filled in by the Shopify pull.';
     return `
     <div class="wk-manual-row" data-side="${side}" data-channel="shopify"${newCust} style="background:var(--blue-soft);padding:10px;border-radius:8px;border:1px solid rgba(11,87,208,0.25)">
       <div style="margin-bottom:6px">
@@ -5501,12 +5501,13 @@ async function pullWeeklyFromApis() {
       return;
     }
 
-    const stats = await api(`/api/reports?action=range_stats&brand_id=${activeBrand.id}&start=${start}&end=${end}&prev_start=${prev.start}&prev_end=${prev.end}`);
+    const stats = await api(`/api/reports?action=range_stats&type=weekly&brand_id=${activeBrand.id}&start=${start}&end=${end}&prev_start=${prev.start}&prev_end=${prev.end}`);
     if (seq !== _weeklyPullSeq) return;
     applyWeeklyPulled('current', stats.current.channels);
     applyWeeklyPulled('previous', stats.previous.channels);
 
     const customSite = brandWebsiteSource(activeBrand) === 'custom';
+    if (!customSite && conn.shopify && stats.sales_basis === 'total') warnings.push('Shopify gross sales is missing for some of these days, so website sales shows Shopify total sales (after returns) for both weeks. Pull again to retry.');
     const label = { shopify: 'Shopify', meta: 'Meta', google_ads: 'Google Ads' };
     const parts = Object.keys(label)
       .filter(k => !(customSite && k === 'shopify'))

@@ -247,6 +247,7 @@ th:first-child, td:first-child { text-align: left; }
     const cur = d.channels || {};
     const prevCh = (d.prev_period && d.prev_period.channels) || {};
     const custom = d.website_source === 'custom';
+    const gross = !custom && d.sales_basis === 'gross';   // reports saved before this show total sales
     const typeLabel = (r.report_type || 'weekly').charAt(0).toUpperCase() + (r.report_type || 'weekly').slice(1);
     const dates = fmtDate(r.period_start) + ' – ' + fmtDate(r.period_end);
     reportId = r.id || null;
@@ -300,7 +301,8 @@ th:first-child, td:first-child { text-align: left; }
           : '<div class="split"><span class="sb">' + count(nb) + ' first-time buyers</span></div>';
         newCustTile = '<div class="tile"><div class="l">New customers</div><div class="v">' + count(total) + '</div>' + split + '<div class="c">' + ch + '</div></div>';
       }
-      html += '<div class="sec"><div class="sec-head"><span class="sec-title">Website sales</span><span class="pill">Source: ' + (custom ? 'Website' : 'Shopify') + '</span></div>' +
+      html += '<div class="sec"><div class="sec-head"><span class="sec-title">Website sales</span><span class="pill">Source: ' + (custom ? 'Website' : gross ? 'Shopify gross sales' : 'Shopify') + '</span></div>' +
+        (gross ? '<div class="sec-note">Gross sales: the value of all orders placed, before discounts, returns, shipping and tax.</div>' : '') +
         '<div class="grid ' + (newCustTile ? 'g5' : 'g4') + '">' +
         tile('Website sales', inrShort(sRev), change(sRev, psRev)) +
         tile('Orders', count(sOr), change(sOr, psOr)) +
