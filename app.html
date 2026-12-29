@@ -460,7 +460,7 @@
           <div class="sum-item"><div class="sum-val" id="sum-roas">0x</div><div class="sum-lbl">Est. ROAS</div></div>
           <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
             <button class="btn sm" id="btn-sync-shopify-catalog" onclick="triggerShopifyCatalogSync()" style="font-weight:700;display:none">Sync Shopify Catalog</button>
-            <button class="btn sm" id="pricing-share-btn" onclick="openPricingShare()" style="display:none">Share with team</button>
+            <button class="btn sm" id="pricing-share-btn" onclick="openPricingShare()" style="display:none">Share link</button>
             <button class="btn sm" onclick="exportExcel(this)">Export Excel</button>
             <button class="btn sm primary" id="add-prod-btn" onclick="addProduct()" style="display:none">+ Add Product</button>
           </div>
@@ -1831,7 +1831,7 @@
 <!-- PRICING: VIEW-ONLY TEAM LINK -->
 <div class="modal-overlay" id="mo-pricing-share" style="display:none"><div class="modal">
   <div class="modal-title">Share prices with your team</div>
-  <p style="font-size:13px;color:var(--mid);margin-bottom:14px">Anyone signed in to Digifyce can open this link and see the costs, prices and margins of <strong id="pshare-brand"></strong>. They cannot change anything. It always shows the latest saved prices.</p>
+  <p style="font-size:13px;color:var(--mid);margin-bottom:14px">Anyone who has this link can open it without signing in, and see the costs, prices and margins of <strong id="pshare-brand"></strong>. They cannot change anything. It always shows the latest saved prices.</p>
   <div class="field"><label for="pshare-link">View-only link</label><input id="pshare-link" readonly onclick="this.select()"></div>
   <div style="margin-top:18px;display:flex;gap:8px;flex-wrap:wrap">
     <button class="btn danger" onclick="stopPricingShare()" style="margin-right:auto">Turn off link</button>

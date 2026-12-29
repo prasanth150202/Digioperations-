@@ -2686,7 +2686,7 @@ async function exportExcel(btn) {
   finally { if (btn) btn.disabled = false; }
 }
 
-// ── View-only link for signed-in teammates ──
+// ── View-only link, opens without sign-in ──
 async function openPricingShare() {
   if (!activeBrand) return;
   document.getElementById('pshare-brand').textContent = activeBrand.name;

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
 <title>Price list | Digifyce</title>
 <link rel="icon" type="image/png" href="assets/favicon.png">
 <link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -49,12 +49,11 @@ let D = null, products = [];
 (async () => {
   try {
     const r = await fetch('/api/pricing-link.php?token=' + encodeURIComponent(token));
-    if (r.status === 401) { location.replace('./?next=' + encodeURIComponent('pricing-view.html?t=' + token)); return; }
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'The prices could not be opened');
     D = d; products = pricingFromServer(d.products); show();
   } catch (e) {
-    page.innerHTML = `<div class="msg"><p>${esc(e.message)}.</p><p style="margin-top:10px"><a href="./">Go to Digifyce</a></p></div>`;
+    page.innerHTML = `<div class="msg"><p>${esc(e.message)}.</p></div>`;
   }
 })();
 

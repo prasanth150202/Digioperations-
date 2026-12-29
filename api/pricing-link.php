@@ -1,10 +1,9 @@
 <?php
-// The view-only pricing link for the team. One link per brand; it opens only for people signed in to the tool.
-//  GET  ?token=…          any signed-in person: the brand's saved prices, read only
+// The view-only pricing link. One link per brand; it opens for anyone who has it, no sign-in needed.
+//  GET  ?token=…          anyone with the link: the brand's saved prices, read only
 //  GET  ?brand=<slug>     managers of the brand: the current link, if there is one
 //  POST {brand, do}       managers of the brand: do = create | off
 require_once __DIR__ . '/config.php';
-$user   = requireAuth();
 $method = $_SERVER['REQUEST_METHOD'];
 
 try {
@@ -32,6 +31,7 @@ if ($method === 'GET' && isset($_GET['token'])) {
     json_out(['brand' => ['name' => $brand['name'], 'logo' => $brand['logo']], 'products' => $rows, 'updated_at' => $updated]);
 }
 
+$user = requireAuth();
 requirePage($user, 'pricing');
 if (!canManage($user)) json_err('Only managers can share prices', 403);
 $slug = $method === 'POST' ? bodyGet('brand', '') : ($_GET['brand'] ?? '');
