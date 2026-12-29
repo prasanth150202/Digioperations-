@@ -55,9 +55,6 @@ const STRATEGY_STEPS = [
 ];
 const PHASES = ['Setup','Strategy','Creative','Execution'];
 
-const CLEAN_PRICES = [99,149,199,249,299,349,399,449,499,549,599,649,699,749,799,849,899,949,
-  999,1099,1199,1299,1399,1499,1599,1699,1799,1899,1999,2199,2499,2999,3499,3999,4499,4999];
-
 // ─── STATE ───────────────────────────────────────────────────────────────────
 let CU = null;           // current user
 let allBrands = [];      // all brands from API
@@ -2138,115 +2135,10 @@ async function genPPTX() {
 }
 
 // ─── PRICING CALCULATOR ──────────────────────────────────────────────────────
-function cleanPrice(r) {
-  for (const p of CLEAN_PRICES) if (p >= r) return p;
-  return Math.ceil(r / 100) * 100 - 1;
-}
-
-function migrateOrGetGlobals(globalsJson) {
-  if (globalsJson && Array.isArray(globalsJson.components)) {
-    return globalsJson;
-  }
-  return {
-    components: [],
-    target_margin: 15
-  };
-}
-
 const DEFAULT_STAGING_GLOBALS = {
   components: [],
   target_margin: 15
 };
-
-function calcVariant(v, p, globals) {
-  const mfgPc = (v.mfgO != null) ? parseFloat(v.mfgO) : (parseFloat(p.mfg_per_pc) || 0);
-  const qty   = p.variant_type === 'bundle' ? (v.qty || 1) : 1;
-  const mfgCost = mfgPc * qty;
-
-  const packCost = v.packO != null ? parseFloat(v.packO) : 20;
-  const shipCost = v.shipO != null ? parseFloat(v.shipO) : 70;
-
-  // Extra Column Charges (Flat or Percentage of Mfg cost)
-  let extraCost = 0;
-  (p.extras || []).forEach(e => {
-    let valStr = (v.extraO && v.extraO[e.label] != null) ? String(v.extraO[e.label]) : String(e.amount || '0');
-    valStr = valStr.trim();
-    if (valStr.endsWith('%')) {
-      const pct = parseFloat(valStr) || 0;
-      extraCost += mfgCost * (pct / 100);
-    } else {
-      extraCost += parseFloat(valStr) || 0;
-    }
-  });
-
-  const baseCost = mfgCost + packCost + shipCost + extraCost;
-
-  const rtoRate = v.rtoO != null ? parseFloat(v.rtoO) : 15;
-  const multiplier = 1 + rtoRate / 100;
-  const adjBaseCost = baseCost * multiplier;
-
-  const taxRate = v.taxO != null ? parseFloat(v.taxO) : 18;
-  const pgRate = v.pgO != null ? parseFloat(v.pgO) : 2;
-  const totalVarPct = (taxRate + pgRate) / 100;
-
-  const targetRoas = v.beRoasO != null ? parseFloat(v.beRoasO) : 3.0;
-
-  let selling = 0;
-  let beRoas = 0;
-
-  if (v.sellingO != null) {
-    // Case A: User overrides Selling Price
-    selling = parseFloat(v.sellingO);
-    const contributionMargin = selling * (1 - totalVarPct) - adjBaseCost;
-    beRoas = contributionMargin > 0 ? selling / contributionMargin : 99.9;
-  } else {
-    // Case B: User specifies target ROAS
-    const denom = targetRoas * (1 - totalVarPct) - 1;
-    const safeDenom = Math.max(0.05, denom);
-    const suggestedSelling = (targetRoas * adjBaseCost) / safeDenom;
-    selling = cleanPrice(suggestedSelling);
-    beRoas = targetRoas;
-  }
-
-  // Effective Cost including ad spend
-  const adSpend = beRoas > 0 ? selling / beRoas : 0;
-  const taxCost = (selling * taxRate) / 100;
-  const pgCost = (selling * pgRate) / 100;
-  const totalCost = adjBaseCost + taxCost + pgCost + adSpend;
-
-  const comp = v.compO != null ? parseFloat(v.compO) : cleanPrice(selling * 1.5);
-
-  return {
-    baseCost,
-    multiplier,
-    adjC: adjBaseCost,
-    effC: totalCost,
-    effS: selling,
-    selling,
-    comp,
-    roas: beRoas,
-    adSpend,
-    pgCost,
-    taxCost,
-    taxRate,
-    pgRate,
-    rtoRate,
-    shipCost
-  };
-}
-
-function gv(id) { return parseFloat(document.getElementById(id)?.value) || 0; }
-function getGlobals() {
-  return {
-    brand:gv('g-brand'), photo:gv('g-photo'), pack:gv('g-pack'),
-    ship:gv('g-ship'),   ops:gv('g-ops'),     gw:gv('g-gw'),
-    rto:gv('g-rto'),     roas:gv('g-roas'),
-    cod_rate:gv('g-cod-rate'), cod_fee:gv('g-cod-fee'), pg_fee:gv('g-pg-fee'),
-    discType: document.getElementById('g-disc-type')?.value || 'pct',
-    disc:gv('g-disc'),
-    extra_charges: globalExtras
-  };
-}
 
 function renderPricingBrands() {
   const grid = document.getElementById('brand-grid');
@@ -2289,26 +2181,7 @@ async function loadBrandProducts() {
   if (!r) return;
 
   // Process server-loaded products
-  serverProds = (r.products || []).map(p => {
-    const extras = Array.isArray(p.extras_json) ? p.extras_json : [];
-    const globals = migrateOrGetGlobals(p.globals_json);
-    const tempP = { ...p, extras, globals };
-    return {
-      ...p,
-      extras,
-      globals,
-      variants: Array.isArray(p.variants_json) ? p.variants_json.map(v => {
-        const calc = calcVariant({ ...v, sellingO: null, compO: null }, tempP, globals);
-        const isSellingCalc = v.selling == null || parseFloat(v.selling) === calc.selling;
-        const isCompCalc = v.comp == null || parseFloat(v.comp) === calc.comp;
-        return {
-          ...v,
-          sellingO: isSellingCalc ? null : (v.sellingO != null ? parseFloat(v.sellingO) : null),
-          compO: isCompCalc ? null : (v.compO != null ? parseFloat(v.compO) : null)
-        };
-      }) : []
-    };
-  });
+  serverProds = pricingFromServer(r.products);
 
   // Check for unsaved local draft
   const draftKey = 'digifyce_pricing_draft_' + activeBrand.id;
@@ -2335,6 +2208,7 @@ async function loadBrandProducts() {
   // Show Sync Now button for managers+
   const syncBtn = document.getElementById('pricing-sync-btn');
   if (syncBtn) syncBtn.style.display = (CU.role !== 'user') ? 'inline-block' : 'none';
+  document.getElementById('pricing-share-btn').style.display = (CU.role !== 'user') ? '' : 'none';
 
   renderAll();
 }
@@ -2349,11 +2223,11 @@ function renderAll() {
     p.globals = migrateOrGetGlobals(p.globals_json);
 
     const extrasList = p.extras || [];
-    const extraHeadersHtml = extrasList.map(e => `
+    const extraHeadersHtml = extrasList.map((e, i) => `
       <th style="background:#fff3bf;color:#495057;border-bottom:1px solid #ffe066">
         <div style="display:flex;align-items:center;justify-content:center;gap:4px">
-          <span>${e.label}</span>
-          ${canEdit ? `<button onclick="removeProductExtra('${p.id}', '${e.label}')" style="border:none;background:transparent;color:var(--red);cursor:pointer;padding:0 2px;font-size:10px;font-weight:800;line-height:1" title="Delete Column">✕</button>` : ''}
+          ${canEdit ? `<input class="ex-name" value="${escapeHtml(e.label)}" size="${Math.max(6, String(e.label).length)}" maxlength="40" aria-label="Column name" title="Click to rename this column" onkeydown="if(event.key==='Enter')this.blur()" onchange="renameProductExtra('${p.id}',${i},this.value)">` : `<span>${escapeHtml(e.label)}</span>`}
+          ${canEdit ? `<button onclick="removeProductExtra('${p.id}', ${i})" style="border:none;background:transparent;color:var(--red);cursor:pointer;padding:0 2px;font-size:10px;font-weight:800;line-height:1" title="Delete Column">✕</button>` : ''}
         </div>
       </th>
     `).join('');
@@ -2392,10 +2266,10 @@ function renderAll() {
         ? `<td><input type="text" inputmode="decimal" value="${v.shipO != null ? v.shipO : 70}" style="width:45px;${v.shipO != null ? 'border-color:var(--primary)' : ''}" oninput="this.value = this.value.replace(/[^0-9.]/g, '').replace(/(\\..*?)\\..*/g, '$1')" onchange="setVF('${p.id}','${v.id}','shipO',this.value)"></td>`
         : `<td><span style="font-family:var(--fm)">₹${v.shipO != null ? v.shipO : 70}</span></td>`;
 
-      const extraCells = extrasList.map(e => {
+      const extraCells = extrasList.map((e, i) => {
         const val = (v.extraO && v.extraO[e.label] != null) ? v.extraO[e.label] : e.amount;
         return canEdit
-          ? `<td><input type="text" value="${val}" style="width:50px;${v.extraO && v.extraO[e.label] != null ? 'border-color:var(--primary)' : ''}" onchange="setVariantExtraOverride('${p.id}','${v.id}','${e.label}',this.value)"></td>`
+          ? `<td><input type="text" value="${escapeHtml(val)}" style="width:50px;${v.extraO && v.extraO[e.label] != null ? 'border-color:var(--primary)' : ''}" onchange="setVariantExtraOverride('${p.id}','${v.id}',${i},this.value)"></td>`
           : `<td><span style="font-family:var(--fm)">${val}</span></td>`;
       }).join('');
 
@@ -2614,38 +2488,42 @@ function addProductExtraInline(pid) {
   deferPricingSave();
 }
 
-function updateProductExtraAmount(pid, label, val) {
-  const p = prods.find(p => p.id === pid);
-  if (p && p.extras) {
-    const e = p.extras.find(x => x.label === label);
-    if (e) {
-      e.amount = parseFloat(val) || 0;
-      renderAll();
-      deferPricingSave();
-    }
+/** Rename a custom column. Values typed for a variant are stored under the column's name, so they move with it. */
+function renameProductExtra(pid, i, name) {
+  const p = prods.find(p => p.id === pid), e = p && (p.extras || [])[i];
+  if (!e) return;
+  const old = e.label, label = name.trim();
+  if (label === old) return renderAll();
+  if (!label) { showToast('Give the column a name', 'error'); return renderAll(); }
+  if (p.extras.some((x, n) => n !== i && x.label.toLowerCase() === label.toLowerCase())) {
+    showToast('This product already has a column with that name', 'error');
+    return renderAll();
   }
+  e.label = label;
+  (p.variants || []).forEach(v => {
+    if (v.extraO && v.extraO[old] != null) { v.extraO[label] = v.extraO[old]; delete v.extraO[old]; }
+  });
+  renderAll();
+  deferPricingSave();
 }
 
-function removeProductExtra(pid, label) {
-  const p = prods.find(p => p.id === pid);
-  if (p && p.extras) {
-    p.extras = p.extras.filter(x => x.label !== label);
-    (p.variants || []).forEach(v => {
-      if (v.extraO) delete v.extraO[label];
-    });
-    renderAll();
-    deferPricingSave();
-  }
+function removeProductExtra(pid, i) {
+  const p = prods.find(p => p.id === pid), e = p && (p.extras || [])[i];
+  if (!e) return;
+  p.extras.splice(i, 1);
+  (p.variants || []).forEach(v => { if (v.extraO) delete v.extraO[e.label]; });
+  renderAll();
+  deferPricingSave();
 }
 
-function setVariantExtraOverride(pid, vid, label, val) {
-  const p = prods.find(p => p.id === pid); if (!p) return;
+function setVariantExtraOverride(pid, vid, i, val) {
+  const p = prods.find(p => p.id === pid), e = p && (p.extras || [])[i]; if (!e) return;
   const v = p.variants.find(v => v.id === vid); if (!v) return;
-  if (!v.extraO) v.extraO = {};
+  if (!v.extraO || Array.isArray(v.extraO)) v.extraO = {}; // PHP returns an empty object as []
   if (val === '') {
-    delete v.extraO[label];
+    delete v.extraO[e.label];
   } else {
-    v.extraO[label] = val; // Store string directly to support % suffix!
+    v.extraO[e.label] = val; // Store string directly to support % suffix!
   }
   v.sellingO = null; // Clear selling override so price recalculates from target ROAS
   renderAll();
@@ -2800,24 +2678,34 @@ function showToast(message, type = 'success') {
   }, 3500);
 }
 
-function exportExcel() {
-  if (!activeBrand || !prods.length) return alert('No products to export');
-  const data = [];
-  // Build header
-  data.push(['Product Name', 'Variant', 'Qty', 'Selling Price', 'Adj Cost', 'Gross Profit', 'Gross Margin %', 'Net Profit (After Ads)', 'Net Margin %']);
+async function exportExcel(btn) {
+  if (!activeBrand || !prods.some(p => (p.variants || []).length)) return showToast('Add a product first, then export', 'warning');
+  if (btn) btn.disabled = true;
+  try { await downloadPricingExcel(activeBrand.name, prods); showToast('Excel downloaded', 'success'); }
+  catch (e) { console.error(e); showToast('Could not make the Excel file: ' + e.message, 'error'); }
+  finally { if (btn) btn.disabled = false; }
+}
 
-  const globals = getGlobals();
-  prods.forEach(p => {
-    p.variants.forEach(v => {
-      const res = calcVariant(v, p, globals);
-      data.push([p.name, v.name, v.qty, res.selling, res.adjC.toFixed(0), res.grossProfit.toFixed(0), (res.margin * 100).toFixed(1), res.netProfit.toFixed(0), (res.netMargin * 100).toFixed(1)]);
-    });
-  });
-
-  const ws = XLSX.utils.aoa_to_sheet(data);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Pricing");
-  XLSX.writeFile(wb, `${activeBrand.name}_Pricing.xlsx`);
+// ── View-only link for signed-in teammates ──
+async function openPricingShare() {
+  if (!activeBrand) return;
+  document.getElementById('pshare-brand').textContent = activeBrand.name;
+  try {
+    let r = await api('/api/pricing-link.php?brand=' + encodeURIComponent(activeBrand.slug));
+    if (!r.token) r = await api('/api/pricing-link.php', 'POST', { brand: activeBrand.slug, do: 'create' });
+    document.getElementById('pshare-link').value = location.origin + '/pricing-view.html?t=' + r.token;
+    openMo('mo-pricing-share');
+  } catch (e) { showToast('Could not make the link: ' + e.message, 'error'); }
+}
+async function copyPricingLink() {
+  const el = document.getElementById('pshare-link');
+  try { await navigator.clipboard.writeText(el.value); } catch (e) { el.select(); document.execCommand('copy'); }
+  showToast('Link copied', 'success');
+}
+async function stopPricingShare() {
+  if (!activeBrand || !confirm('Turn off this link? Anyone who has it will stop seeing the prices. Sharing again makes a new link.')) return;
+  try { await api('/api/pricing-link.php', 'POST', { brand: activeBrand.slug, do: 'off' }); closeMo('mo-pricing-share'); showToast('Link turned off', 'success'); }
+  catch (e) { showToast(e.message, 'error'); }
 }
 
 // ─── BRAND MANAGEMENT ────────────────────────────────────────────────────────
@@ -3330,8 +3218,10 @@ function renderBgtDashboard(data) {
   if (!el) return;
   if (!data.length) { el.innerHTML = '<div style="color:var(--mid);font-size:13px">No brands assigned. Create a brand to get started.</div>'; return; }
 
+  // Managers and superadmins set up the connections of the brands they handle from here.
+  const intBtn = (b) => CU.role === 'user' ? '' : `<div style="margin-top:10px"><button class="btn sm" onclick="event.stopPropagation();editBrandIntegrations('${b.slug}')">Integrations</button></div>`;
   el.innerHTML = data.map(item => {
-    if (!item.month) return `<div class="bgt-agency-card" onclick="bgtOpenBrand('${item.brand.id}')"><div class="bgt-card-brand">${item.brand.name}</div><div class="bgt-card-month">No months yet — click to create</div></div>`;
+    if (!item.month) return `<div class="bgt-agency-card" onclick="bgtOpenBrand('${item.brand.id}')"><div class="bgt-card-brand">${item.brand.name}</div><div class="bgt-card-month">No months yet — click to create</div>${intBtn(item.brand)}</div>`;
     const s = item.summary;
     const pct = Math.min(100, s.targetPct || 0);
     const projPct = Math.min(100, s.projTargetPct || 0);
@@ -3351,6 +3241,7 @@ function renderBgtDashboard(data) {
         <span>ROAS ${s.totalROAS || '—'}</span>
       </div>
       ${flags.length ? `<div class="bgt-card-flag-row">${flags.slice(0,3).map(f=>`<span class="bgt-flag-pill ${f.level}">${f.msg}</span>`).join('')}${flags.length>3?`<span style="font-size:10px;color:var(--mid)">+${flags.length-3} more</span>`:''}</div>` : ''}
+      ${intBtn(item.brand)}
     </div>`;
   }).join('');
 }
@@ -3408,6 +3299,8 @@ async function bgtLoadMonth(monthId) {
   
   const editBtn = document.getElementById('bgt-edit-btn');
   if (editBtn) editBtn.style.display = (window.currentUser && window.currentUser.role !== 'user') ? '' : 'none';
+  const intBtn = document.getElementById('bgt-int-btn');
+  if (intBtn) intBtn.style.display = (CU.role !== 'user' && bgtState.currentBrand && bgtState.currentBrand.slug) ? '' : 'none';
   const compareBtn = document.getElementById('bgt-compare-btn');
   if (compareBtn) compareBtn.style.display = (window.currentUser && window.currentUser.role !== 'user') ? '' : 'none';
 
@@ -5501,7 +5394,7 @@ async function pullWeeklyFromApis() {
       return;
     }
 
-    const stats = await api(`/api/reports?action=range_stats&type=weekly&brand_id=${activeBrand.id}&start=${start}&end=${end}&prev_start=${prev.start}&prev_end=${prev.end}`);
+    const stats = await api(`/api/reports?action=range_stats&brand_id=${activeBrand.id}&start=${start}&end=${end}&prev_start=${prev.start}&prev_end=${prev.end}`);
     if (seq !== _weeklyPullSeq) return;
     applyWeeklyPulled('current', stats.current.channels);
     applyWeeklyPulled('previous', stats.previous.channels);
@@ -7457,7 +7350,7 @@ function closeEditBrandModal() {
 
 async function editBrandIntegrations(slug) {
   _editBrandSlug = slug;
-  const brand = await api('/api/brands/' + slug);
+  const brand = await api('/api/brands/' + slug).catch(e => { showToast('Could not open integrations: ' + e.message, 'error'); return null; });
   if (!brand) return;
 
   // Delegated listener: any field changing inside the modal marks it dirty, so Cancel can warn
@@ -7644,7 +7537,7 @@ async function submitEditBrand() {
   if (shopifyToken !== null) intPayload.shopify_access_token = shopifyToken;
   if (metaToken !== null) intPayload.meta_access_token = metaToken;
   
-  const r = await api('/api/brands/' + _editBrandSlug, 'PUT', { integrations_json: intPayload });
+  const r = await api('/api/brands/' + _editBrandSlug, 'PUT', { integrations_json: intPayload }).catch(e => ({ error: e.message }));
   if (r && r.ok) {
     showToast('Brand integrations saved!', 'success');
     // Stay open after saving — closing immediately forced re-opening the modal just to
@@ -7931,7 +7824,7 @@ function renderMonthlySummary() {
 
   box.innerHTML = `
     <div class="mo-kpis">
-      ${kpi('Total sales', 'sales', inr)}
+      ${kpi('Store sales', 'sales', inr)}
       ${kpi('Orders', 'orders', num)}
       ${kpi('Customers', 'customers', num)}
       ${kpi('Avg order value', 'aov', inr)}
@@ -7944,7 +7837,7 @@ function renderMonthlySummary() {
       <thead><tr><th>Source</th><th>Spend</th><th>Revenue</th><th>Orders</th><th>ROAS</th><th>Revenue vs last month</th></tr></thead>
       <tbody>${rows.join('')}</tbody>
     </table>
-    <div class="mo-note">Total sales, orders and customers are the Shopify store totals. Blended ROAS is total sales divided by all ad spend. Meta and Google revenue is what each platform attributes to its own ads; it overlaps with store sales, so it isn't added on top.</div>`;
+    <div class="mo-note">Store sales, orders and customers are the Shopify store totals. Store sales is Shopify gross sales, before discounts and returns. Blended ROAS is store sales divided by all ad spend. Meta and Google revenue is what each platform attributes to its own ads; it overlaps with store sales, so it isn't added on top.</div>`;
 }
 
 function handleMonthlyMonthSelect() {
@@ -8023,6 +7916,7 @@ async function pullMonthlyFromApis() {
     if (seq !== _monthlyPullSeq) return;
     applyWeeklyPulled('current', stats.current.channels, 'mo');
     applyWeeklyPulled('previous', stats.previous.channels, 'mo');
+    if (conn.shopify && brandWebsiteSource(fullBrand(activeBrand)) !== 'custom' && stats.sales_basis === 'total') warnings.push('Shopify gross sales is missing for some of these days, so store sales shows Shopify total sales (after returns) for both months. Pull again to retry.');
     lockMonthlyApiRows(conn);
     renderMonthlySummary();
 

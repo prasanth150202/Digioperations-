@@ -62,9 +62,13 @@ document.getElementById('em').addEventListener('keydown', e => { if(e.key==='Ent
 
 const apiBase = window.APP_URL ? window.APP_URL.replace(/\/$/, '') : '';
 
+// After sign-in, go back to the shared price list that asked for it. Only that page is allowed here.
+const nextPage = new URLSearchParams(location.search).get('next') || '';
+const goTo = /^pricing-view\.html\?t=[a-f0-9]{32}$/.test(nextPage) ? nextPage : 'app';
+
 // Redirect if already logged in
 const meUrl = apiBase ? (apiBase + '/api/auth/me') : 'api/auth/me';
-fetch(meUrl).then(r => { if(r.ok) window.location.href = 'app'; }).catch(()=>{});
+fetch(meUrl).then(r => { if(r.ok) window.location.href = goTo; }).catch(()=>{});
 
 async function doLogin() {
   const em = document.getElementById('em').value.trim();
@@ -82,7 +86,7 @@ async function doLogin() {
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'Login failed');
-    window.location.href = 'app';
+    window.location.href = d.user && d.user.must_change_pw ? 'app' : goTo;
   } catch(ex) {
     err.textContent = ex.message;
     err.style.display = 'block';

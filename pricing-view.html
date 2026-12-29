@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Price list | Digifyce</title>
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{--blue:#0B57D0;--dark:#1F1F1F;--mid:#5E6368;--line:#DADCE0;--ff:'Franklin Gothic Book','Franklin Gothic Medium','Libre Franklin',Arial,sans-serif}
+body{font-family:var(--ff);background:#F0F4F9;color:var(--dark);font-size:14px;line-height:1.45}
+.wrap{max-width:1200px;margin:0 auto;padding:28px 20px}
+.top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:20px}
+.top img{width:44px;height:44px;object-fit:contain;border-radius:8px;background:#fff}
+h1{font-size:24px;font-weight:600}.sub{color:var(--mid);font-size:13px}
+.act{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+input[type=search]{height:40px;width:230px;max-width:100%;border:1px solid #C4C7C5;border-radius:8px;padding:0 12px;font:inherit;background:#fff}
+button{height:40px;padding:0 18px;border:1px solid #C4C7C5;border-radius:99px;background:#fff;color:var(--blue);font:500 14px var(--ff);cursor:pointer}
+button.main{background:var(--blue);border-color:var(--blue);color:#fff}button:disabled{opacity:.6}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;margin-bottom:16px;overflow:hidden}
+.card h2{font-size:16px;font-weight:600;padding:12px 16px;background:#E8F0FE;color:#0842A0}.card h2 span{font-weight:400;font-size:13px}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}
+th,td{padding:10px 14px;text-align:right;white-space:nowrap;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+th{font-weight:500;color:var(--mid);font-size:13px}th:first-child,td:first-child{text-align:left}
+.key{font-weight:600;background:#E6F4EA}.loss{color:#D93025;font-weight:600}
+details{border-top:1px solid var(--line)}summary{padding:10px 16px;cursor:pointer;color:var(--blue);font-weight:500}
+.help{padding:16px}.help h2{all:unset;font-size:16px;font-weight:600;display:block;margin-bottom:8px}.help dl{display:grid;grid-template-columns:150px 1fr;gap:6px 16px}.help dt{font-weight:600}.help dd{color:var(--mid)}
+.msg{background:#fff;border:1px solid var(--line);border-radius:12px;padding:40px 20px;text-align:center;color:var(--mid)}.msg a{color:var(--blue)}
+.err{color:#D93025;margin-bottom:12px}.foot{text-align:center;color:var(--mid);font-size:12px;margin-top:24px}
+@media(max-width:560px){.help dl{grid-template-columns:1fr;gap:2px}.help dd{margin-bottom:8px}.act{margin-left:0;width:100%}}
+@media print{.act{display:none}body{background:#fff}.card{break-inside:avoid}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="page"><div class="msg">Loading prices…</div></div>
+  <div class="foot">Confidential @ Digifyce</div>
+</div>
+<script src="assets/pricing.js?v=1"></script>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const inr = n => (n < 0 ? '-' : '') + '₹' + Math.abs(Math.round(n)).toLocaleString('en-IN');
+const pct = n => (n * 100).toFixed(1) + '%', rate = n => +(+n).toFixed(2) + '%';
+const page = document.getElementById('page'), token = new URLSearchParams(location.search).get('t') || '';
+let D = null, products = [];
+
+(async () => {
+  try {
+    const r = await fetch('/api/pricing-link.php?token=' + encodeURIComponent(token));
+    if (r.status === 401) { location.replace('./?next=' + encodeURIComponent('pricing-view.html?t=' + token)); return; }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'The prices could not be opened');
+    D = d; products = pricingFromServer(d.products); show();
+  } catch (e) {
+    page.innerHTML = `<div class="msg"><p>${esc(e.message)}.</p><p style="margin-top:10px"><a href="./">Go to Digifyce</a></p></div>`;
+  }
+})();
+
+function show() {
+  document.title = D.brand.name + ' price list | Digifyce';
+  const list = products.filter(p => p.variants.length), n = list.reduce((s, p) => s + p.variants.length, 0);
+  const when = D.updated_at ? ' · Updated ' + new Date(D.updated_at.replace(' ', 'T')).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  const logo = /^data:image\//.test(D.brand.logo || '') ? `<img src="${esc(D.brand.logo)}" alt="">` : '';
+  page.innerHTML = `<div class="top">${logo}<div><h1>${esc(D.brand.name)} price list</h1><div class="sub">${list.length} product${list.length === 1 ? '' : 's'}, ${n} variant${n === 1 ? '' : 's'}${when} · View only</div></div>
+    <div class="act"><input type="search" id="q" placeholder="Search product or variant" aria-label="Search product or variant"><button class="main" id="xl">Download Excel</button></div></div>
+    <div class="err" id="err" role="alert"></div><div id="list"></div>
+    <div class="card help"><h2>What the columns mean</h2><dl>${PRICING_HELP.map(([k, t]) => `<dt>${esc(k)}</dt><dd>${esc(t)}</dd>`).join('')}</dl></div>`;
+  document.getElementById('q').oninput = e => draw(list, e.target.value);
+  document.getElementById('xl').onclick = async e => {
+    const b = e.currentTarget, err = document.getElementById('err'); b.disabled = true; err.textContent = '';
+    try { await downloadPricingExcel(D.brand.name, products); } catch (x) { err.textContent = 'Could not make the Excel file: ' + x.message; }
+    b.disabled = false;
+  };
+  draw(list, '');
+}
+function draw(list, q) {
+  q = q.trim().toLowerCase();
+  const html = list.map(p => {
+    const all = p.name.toLowerCase().includes(q);
+    const rows = p.variants.filter(v => all || String(v.name || 'Default').toLowerCase().includes(q)).map(v => pricingRow(p, v));
+    if (!rows.length) return '';
+    const pack = r => esc(r.name) + (r.pieces > 1 ? ` (Pack of ${esc(r.pieces)})` : '');
+    const loss = r => r.profit < 0 ? 'loss' : '';
+    return `<section class="card"><h2>${esc(p.name)} <span>· ${rows.length} variant${rows.length === 1 ? '' : 's'}</span></h2>
+      <div class="scroll"><table><thead><tr><th>Variant</th><th>Selling price</th><th>MRP</th><th>Discount</th><th>Cost per order</th><th>Profit before ads</th><th>Margin</th><th>Breakeven ROAS</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td>${pack(r)}</td><td class="key">${inr(r.selling)}</td><td>${inr(r.mrp)}</td><td>${Math.round(r.discount * 100)}%</td><td>${inr(r.totalCost)}</td><td class="${loss(r)}">${inr(r.profit)}</td><td class="${loss(r)}">${pct(r.margin)}</td><td class="${loss(r)}">${r.breakeven == null ? 'Loss' : r.breakeven.toFixed(2) + 'x'}</td></tr>`).join('')}</tbody></table></div>
+      <details><summary>Cost breakdown</summary><div class="scroll"><table><thead><tr><th>Variant</th><th>Making</th><th>Packing</th><th>Shipping</th>${(p.extras || []).map(e => `<th>${esc(e.label)}</th>`).join('')}<th>RTO</th><th>Tax</th><th>Payment fee</th><th>Cost per order</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td>${pack(r)}</td><td>${inr(r.making)}</td><td>${inr(r.packing)}</td><td>${inr(r.shipping)}</td>${r.extras.map(e => `<td>${inr(e.amount)}</td>`).join('')}<td>${inr(r.rto)} (${rate(r.rtoRate)})</td><td>${inr(r.tax)} (${rate(r.taxRate)})</td><td>${inr(r.pg)} (${rate(r.pgRate)})</td><td class="key">${inr(r.totalCost)}</td></tr>`).join('')}</tbody></table></div></details></section>`;
+  }).join('');
+  document.getElementById('list').innerHTML = html || `<div class="msg" style="margin-bottom:16px">${list.length ? 'No product or variant matches your search.' : 'No prices saved for this brand yet.'}</div>`;
+}
+</script>
+</body>
+</html>

@@ -90,6 +90,7 @@ if ($method === 'GET' && $id) {
 // PUT /api/brands.php?id=slug — update brand
 if ($method === 'PUT' && $id) {
     if (!canManage($user)) json_err('Insufficient permissions', 403);
+    if (!canAccessBrand($user, $id)) json_err('You can only change brands assigned to you', 403);
     $brand = dbGet('SELECT * FROM brands WHERE slug=?', [$id]);
     if (!$brand) json_err('Not found', 404);
     
@@ -102,6 +103,7 @@ if ($method === 'PUT' && $id) {
     
     $incoming = bodyGet('integrations_json', null);
     $finalIntegrations = $brand['integrations_json'] ?? '{}';
+    $changed = [];
     if ($incoming !== null) {
         if (!is_array($incoming)) $incoming = json_decode($incoming, true) ?: [];
         $existing = json_decode($brand['integrations_json'] ?? '{}', true) ?: [];
@@ -139,6 +141,8 @@ if ($method === 'PUT' && $id) {
             $merged['gsc_site_url'] = $g;
         }
         $finalIntegrations = json_encode($merged);
+        // For the activity log: which settings changed, never their values.
+        foreach (array_keys($incoming) as $k) if (($merged[$k] ?? '') != ($existing[$k] ?? '')) $changed[] = $k;
     }
     
     // Logo: omitted = keep, '' = remove, otherwise a data: URL of a small image.
@@ -157,6 +161,7 @@ if ($method === 'PUT' && $id) {
     }
 
     dbRun('UPDATE brands SET name=?, industry=?, platform=?, channels_config=?, integrations_json=?, logo=? WHERE slug=?', [$name, $industry, $platform, $channels_config, $finalIntegrations, $finalLogo, $id]);
+    if ($changed) auditLog($user['id'], $user['name'], 'EDIT_INTEGRATIONS', $brand['name'] . ': ' . implode(', ', $changed));
     json_out(['ok' => true]);
 }
 

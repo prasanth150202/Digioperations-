@@ -283,9 +283,9 @@ function aggregateStats(string $brandId, string $start, string $end): array {
 }
 
 /**
- * Weekly reports show Shopify gross sales, so returns of older orders don't pull a good week down.
- * Swaps it in as the store's revenue for both weeks, or for neither when either week has a day
- * without it: gross in one week against total sales in the other would be a false comparison.
+ * Weekly and monthly reports show Shopify gross sales, so returns of older orders don't pull a good
+ * period down. Swaps it in as the store's revenue for both periods, or for neither when either has a
+ * day without it: gross in one against total sales in the other would be a false comparison.
  * Returns true when gross sales is used.
  */
 function useGrossStoreSales(array &$cur, array &$prev): bool {
@@ -655,7 +655,9 @@ function monthlyNarrative(string $brandName, string $startDate, string $endDate,
         };
         $inr = fn($v) => '₹' . inrGroup((float)$v);
         $times = fn($v) => round($v, 2) . 'x';
-        $userMsg .= $line('Total store sales (Shopify)', 'store_sales', $inr)
+        $gross = ($reportData['sales_basis'] ?? '') === 'gross';
+        if ($gross) $userMsg .= "(Store sales are Shopify gross sales: before discounts, returns, shipping and tax. Average order value and blended ROAS use the same figure. Never call them net sales or money received.)\n";
+        $userMsg .= $line($gross ? 'Gross store sales (Shopify)' : 'Total store sales (Shopify)', 'store_sales', $inr)
             . $line('Orders', 'orders', 'number_format')
             . $line('Customers who ordered', 'customers', 'number_format')
             . $line('New customers', 'new_customers', 'number_format')
@@ -908,10 +910,8 @@ if ($method === 'GET' && $action === 'range_stats') {
             $out[$side]['channels']['shopify']['abandoned_new'] = $creds ? shopifyNewAbandoned($creds['sub'], $creds['token'], $s, $e) : null;
         }
     }
-    if (($_GET['type'] ?? '') === 'weekly') {
-        $out['sales_basis'] = useGrossStoreSales($out['current']['channels'], $out['previous']['channels']) ? 'gross' : 'total';
-        foreach (['current', 'previous'] as $side) $out[$side]['totals'] = refreshPeriodNumbers(['channels' => $out[$side]['channels']])['totals'];
-    }
+    $out['sales_basis'] = useGrossStoreSales($out['current']['channels'], $out['previous']['channels']) ? 'gross' : 'total';
+    foreach (['current', 'previous'] as $side) $out[$side]['totals'] = refreshPeriodNumbers(['channels' => $out[$side]['channels']])['totals'];
     json_out($out);
 }
 
@@ -994,7 +994,7 @@ if ($method === 'POST' && $action === 'create') {
     if ($isMonthly || $apiChannels) {
         $apiCur = apiChannelTotals($brand, $apiChannels, $startDate, $endDate);
         $apiPrev = apiChannelTotals($brand, $apiChannels, $prevStartDateStr, $prevEndDateStr);
-        if (!$isMonthly) $grossSales = useGrossStoreSales($apiCur['channels'], $apiPrev['channels']);
+        $grossSales = useGrossStoreSales($apiCur['channels'], $apiPrev['channels']);
         $unit = $isMonthly ? 'month' : 'week';
         if ($apiChannels && $apiCur['days_synced'] < $apiCur['days']) $syncGaps[] = "this {$unit} has synced data for {$apiCur['days_synced']} of {$apiCur['days']} days";
         if ($apiChannels && $apiPrev['days_synced'] < $apiPrev['days']) $syncGaps[] = "last {$unit} has synced data for {$apiPrev['days_synced']} of {$apiPrev['days']} days";
@@ -1142,6 +1142,14 @@ if ($method === 'POST' && $action === 'create') {
         $reportData['shopify_products'] = $apiSyncData['shopify_products'] ?? [];
         $reportData['shopify_locations'] = $apiSyncData['shopify_locations'] ?? [];
         $reportData['shopify_campaigns'] = $apiSyncData['shopify_campaigns'] ?? [];
+        // Attribution on the same basis as the store total, so its rows add up to it.
+        $grossAtt = $reportData['shopify_attribution']['gross_channels'] ?? null;
+        unset($reportData['shopify_attribution']['gross_channels']);
+        if ($grossSales && $grossAtt) {
+            $reportData['shopify_campaigns'] = $grossAtt;
+            $reportData['shopify_attribution']['basis'] = 'gross sales, as Shopify reports them';
+            $reportData['shopify_attribution']['revenue'] = round(array_sum(array_column($grossAtt, 'revenue')), 2);
+        }
         $reportData['cohort_matrix'] = $apiSyncData['cohort_matrix'] ?? [];
         $reportData['cohort_source'] = $apiSyncData['cohort_source'] ?? 'orders';
         $reportData['shopify_funnel'] = $apiSyncData['shopify_funnel'] ?? null;

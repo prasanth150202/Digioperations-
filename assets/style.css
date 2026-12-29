@@ -315,6 +315,7 @@ select{cursor:pointer}
 .vtable input:hover{border-color:var(--border)}
 .vtable input:focus{border-color:var(--blue);background:#fff}
 .vtable td input[type="text"]{height:32px}
+.vtable th input.ex-name{width:auto;min-width:64px;height:26px;font:inherit;text-align:center;color:inherit;border:1px dashed #c9a227}
 .pill{display:inline-flex;align-items:center;padding:3px 10px;border-radius:8px;font-size:12px;font-weight:600}
 .pill.good{background:var(--greeng);color:#0D652D}
 .pill.warn{background:var(--amberg);color:#8A4B00}

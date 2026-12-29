@@ -20,7 +20,7 @@ Options -MultiViews
 # share-link token/id), so a browser or CDN caching them by path made template/design
 # changes here invisible on already-bookmarked report links even after redeploying.
 <IfModule mod_headers.c>
-  <FilesMatch "^(monthly-report|report)\.html$">
+  <FilesMatch "^(monthly-report|report|pricing-view)\.html$">
     Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
     Header set Pragma "no-cache"
     Header set Expires "0"

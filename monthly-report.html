@@ -1840,6 +1840,11 @@
                 };
             };
             const S = summaryOf(channels), PS = summaryOf(prevChannels);
+            // Decks saved before gross sales came in keep their Total Sales figures and name.
+            const isGross = data.sales_basis === 'gross';
+            const SALES = isGross ? 'Gross Sales' : 'Total Sales';
+            const attGross = /^gross/.test((data.shopify_attribution || {}).basis || '');
+            const ATT_SALES = attGross ? 'Gross Sales' : isGross ? 'Sales After Returns' : 'Sales';
             const hasStore = S.store_sales > 0;
             const xFmt = (v) => v == null ? '—' : v.toFixed(2) + 'x';
             const nFmt = (v) => v == null ? '—' : Math.round(v).toLocaleString('en-IN');
@@ -1897,7 +1902,7 @@
                 </div>`;
             };
             document.getElementById('hl-tiles').innerHTML = (hasStore ? [
-                kpiTile('Total Sales', 'store_sales', cFmt, false, true),
+                kpiTile(SALES, 'store_sales', cFmt, false, true),
                 kpiTile('Orders', 'orders', nFmt),
                 kpiTile('Customers', 'customers', nFmt),
                 kpiTile('Average Order Value', 'aov', cFmt),
@@ -1936,13 +1941,13 @@
             if (adNames.length > 1) {
                 srcRows.push(srcRow('All ads', { spend: S.ad_spend, revenue: S.ad_revenue, conversions: S.ad_orders }, { revenue: PS.ad_revenue }, 'total'));
             }
-            if (channels.shopify) srcRows.push(srcRow('Total store sales (all channels)', channels.shopify, prevChannels.shopify, 'total', 'shopify'));
+            if (channels.shopify) srcRows.push(srcRow(isGross ? 'Gross store sales (all channels)' : 'Total store sales (all channels)', channels.shopify, prevChannels.shopify, 'total', 'shopify'));
             ['marketplace', 'offline', 'influencer', 'email_marketing', 'whatsapp', 'sms'].forEach(n => {
                 if (channels[n] && (+channels[n].revenue || +channels[n].spend)) srcRows.push(srcRow(prettyCh(n), channels[n], null, '', n));
             });
             document.querySelector('#table-sources tbody').innerHTML = srcRows.join('');
             document.getElementById('sources-note').textContent = hasStore
-                ? `Total store sales include every website order, whichever channel brought it. Meta and Google revenue is what each platform credits to its own ads, so it overlaps with store sales and is not added on top. Blended ROAS (${xFmt(S.blended_roas)}) is total store sales divided by total ad spend.`
+                ? `${isGross ? 'Gross store sales are the value of every website order, before discounts, returns, shipping and tax' : 'Total store sales include every website order'}, whichever channel brought it. Meta and Google revenue is what each platform credits to its own ads, so it overlaps with store sales and is not added on top. Blended ROAS (${xFmt(S.blended_roas)}) is ${isGross ? 'gross' : 'total'} store sales divided by total ad spend.`
                 : 'Revenue for Meta and Google is what each platform attributes to its own ads.';
 
             // ── SLIDE 3: MoM TABLE w/ WHY ──
@@ -1950,7 +1955,7 @@
             const momReasons = ai.mom_reasons || {};
             // [key, label, formatter, lowerIsBetter, key the AI used before the combined view]
             const metricsList = (hasStore ? [
-                ['store_sales', 'Total Sales', cFmt, false, null],
+                ['store_sales', SALES, cFmt, false, null],
                 ['orders', 'Orders', nFmt, false, null],
                 ['customers', 'Customers', nFmt, false, null],
                 ['aov', 'Average Order Value', cFmt, false, null],
@@ -2138,7 +2143,7 @@
                 attTbody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--gray)">No Shopify order attribution (UTM/referrer) data found for this period.</td></tr>`;
                 document.getElementById('attribution-split-callout').textContent = 'No attribution data available for this period.';
             } else {
-                if ((data.shopify_attribution || {}).source === 'shopify_analytics') document.getElementById('att-sales-h').textContent = 'Sales';
+                if ((data.shopify_attribution || {}).source === 'shopify_analytics') document.getElementById('att-sales-h').textContent = ATT_SALES;
                 attTbody.innerHTML = utmRows.map(r => `<tr>
                     <td style="font-weight:700">${r.channel}</td>
                     <td style="color:var(--gray)">${attType(r)}</td>
@@ -2546,7 +2551,7 @@
             const prevLabelShort = prev.start ? new Date(prev.start).toLocaleDateString('en-US', { month: 'short' }) : 'Last month';
             const thisLabelShort = report.period_start ? new Date(report.period_start).toLocaleDateString('en-US', { month: 'short' }) : 'This month';
             const coverRows = (hasStore ? [
-                ['Total sales', 'store_sales', cFmt, false],
+                [isGross ? 'Gross sales' : 'Total sales', 'store_sales', cFmt, false],
                 ['Orders', 'orders', nFmt, false],
                 ['Customers', 'customers', nFmt, false],
                 ['Average order value', 'aov', cFmt, false],
@@ -3222,7 +3227,7 @@
                         return { label, value: fmt(c), change: (c != null && p) ? Math.round((c - p) / p * 1000) / 10 : null, compareText: `Last month ${fmt(p)}`, accent, lowerIsBetter };
                     };
                     const execTiles = hasStore ? [
-                        tileOf('Total Sales', 'store_sales', cFmt, CLR.primary),
+                        tileOf(SALES, 'store_sales', cFmt, CLR.primary),
                         tileOf('Orders', 'orders', nFmt, CLR.dark),
                         tileOf('Customers', 'customers', nFmt, CLR.dark),
                         tileOf('Avg Order Value', 'aov', cFmt, CLR.dark),
@@ -3378,7 +3383,7 @@
                     // channels server-side — see the matching note in bindReportData's slide 6
                     // section)
                     if (kept('slide-6')) tableSlide(pg(), 'Revenue Origins & Channels', 'Attribution Map',
-                        ['Channel', 'Type', 'Orders', (data.shopify_attribution || {}).source === 'shopify_analytics' ? 'Sales' : 'Net Sales', 'Share of Sales'],
+                        ['Channel', 'Type', 'Orders', (data.shopify_attribution || {}).source === 'shopify_analytics' ? ATT_SALES : 'Net Sales', 'Share of Sales'],
                         utmRows.map(r => [r.channel, attType(r), nFmt(r.orders), curr(r.revenue), (attTotalRevenue > 0 ? (r.revenue / attTotalRevenue * 100).toFixed(1) : '0.0') + '%']),
                         {
                             id: 'slide-6',

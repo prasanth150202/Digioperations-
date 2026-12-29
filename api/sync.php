@@ -631,7 +631,7 @@ if (!empty($int['shopify_enabled']) && !empty($int['shopify_subdomain']) && !emp
     }
     if (db()->inTransaction()) db()->commit();
 
-    // Gross sales per day, for the Budget Tracker. Null (keep what is saved) when it can't be trusted.
+    // Gross sales per day, for the Budget Tracker and the client reports. Null (keep what is saved) when it can't be trusted.
     $shopifyGross = shopifyDailyGrossFromQL($sub, $shopifyToken, $startDate, $endDate)
         ?? ($ordersComplete ? shopifyDailyGrossFromOrders($orders, $startDate, $endDate) : null);
 
@@ -1705,6 +1705,10 @@ if (!$dailyOnly && $shopifyToken !== '' && !empty($sub)) {
             'meta_folded_orders' => $mapped['meta_folded']['orders'],
             'meta_folded_revenue' => round($mapped['meta_folded']['sales'], 2),
         ];
+        // The same channels in gross sales, for decks whose store total is gross (reports.php picks).
+        if (!in_array(null, array_column($qa['rows'], 'gross'), true)) {
+            $shopifyAttributionMeta['gross_channels'] = shopifyAttributionChannels(array_map(fn($r) => ['sales' => $r['gross']] + $r, $qa['rows']), $metaNames)['channels'];
+        }
     } elseif (isset($qa['error'])) {
         $syncWarnings[] = "Shopify's attribution report did not load ({$qa['error']}), so the attribution slide uses each order's customer journey instead.";
     }

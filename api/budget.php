@@ -39,7 +39,7 @@ function computeMonth(array $month, array $dayRows): array {
     $noGross = 0;
     foreach ($dayRows as $idx => $r) {
         $chData = json_decode($r['channels_json'] ?? '{}', true) ?: [];
-        // The tracker reads Shopify's gross sales; the monthly deck keeps reading Total sales.
+        // The tracker reads Shopify's gross sales; so do the client reports.
         if (($g = shopifyGross($chData)) !== null) { if (!isset($chData['shopify']['gross'])) $noGross++; $chData['shopify']['sales'] = $g; }
         if ($r['mp_sales'] !== null || $r['mp_spend'] !== null) {
             if (!isset($chData['amazon'])) {

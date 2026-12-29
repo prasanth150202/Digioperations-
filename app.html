@@ -9,14 +9,14 @@
 <link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400..500,0..1,0&icon_names=account_balance_wallet,add,assignment,auto_awesome,calculate,calendar_month,close,content_copy,delete,description,edit,edit_note,grid_view,group,groups,history,insights,key,logout,menu,photo_camera,psychology,schedule,sell,settings,storefront,trending_up,unfold_more,visibility,visibility_off,work&display=block" rel="stylesheet">
 
-<link rel="stylesheet" href="assets/style.css?v=33">
+<link rel="stylesheet" href="assets/style.css?v=34">
 <link rel="stylesheet" href="assets/worklog.css?v=5">
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
 <script src="assets/worklog.js?v=8"></script>
-<script src="assets/app.js?v=71"></script>
+<script src="assets/pricing.js?v=1"></script>
+<script src="assets/app.js?v=73"></script>
 </head>
 <body>
 <div class="shell">
@@ -460,7 +460,8 @@
           <div class="sum-item"><div class="sum-val" id="sum-roas">0x</div><div class="sum-lbl">Est. ROAS</div></div>
           <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
             <button class="btn sm" id="btn-sync-shopify-catalog" onclick="triggerShopifyCatalogSync()" style="font-weight:700;display:none">Sync Shopify Catalog</button>
-            <button class="btn sm" onclick="exportExcel()"> Export Excel</button>
+            <button class="btn sm" id="pricing-share-btn" onclick="openPricingShare()" style="display:none">Share with team</button>
+            <button class="btn sm" onclick="exportExcel(this)">Export Excel</button>
             <button class="btn sm primary" id="add-prod-btn" onclick="addProduct()" style="display:none">+ Add Product</button>
           </div>
         </div>
@@ -539,6 +540,7 @@
             </div>
           </div>
           <div style="margin-left:auto;display:flex;gap:8px">
+            <button class="btn sm" onclick="editBrandIntegrations(bgtState.currentBrand.slug)" id="bgt-int-btn" style="display:none">Integrations</button>
             <button class="btn sm" onclick="bgtOpenEditMonth()" id="bgt-edit-btn"> Edit Settings</button>
             <button class="btn sm" onclick="bgtOpenCompare()" id="bgt-compare-btn"> Compare</button>
           </div>
@@ -1826,6 +1828,18 @@
   </div>
 </div></div>
 
+<!-- PRICING: VIEW-ONLY TEAM LINK -->
+<div class="modal-overlay" id="mo-pricing-share" style="display:none"><div class="modal">
+  <div class="modal-title">Share prices with your team</div>
+  <p style="font-size:13px;color:var(--mid);margin-bottom:14px">Anyone signed in to Digifyce can open this link and see the costs, prices and margins of <strong id="pshare-brand"></strong>. They cannot change anything. It always shows the latest saved prices.</p>
+  <div class="field"><label for="pshare-link">View-only link</label><input id="pshare-link" readonly onclick="this.select()"></div>
+  <div style="margin-top:18px;display:flex;gap:8px;flex-wrap:wrap">
+    <button class="btn danger" onclick="stopPricingShare()" style="margin-right:auto">Turn off link</button>
+    <button class="btn" onclick="closeMo('mo-pricing-share')">Close</button>
+    <button class="btn primary" onclick="copyPricingLink()">Copy link</button>
+  </div>
+</div></div>
+
 <!-- BRAND INTEGRATIONS & EDIT MODAL -->
 <div class="modal-overlay" id="mo-edit-brand" style="display:none">
   <div class="modal" style="width: 580px; max-width: 90vw;">
@@ -1932,7 +1946,7 @@
       <!-- Google Ads Tab content -->
       <div id="panel-int-google" class="integration-panel-tab" style="display:none">
         <div style="font-size:11px;color:var(--mid);margin-bottom:12px;background:#f8fafc;padding:8px 12px;border-radius:6px;border:1px solid var(--border)">
-          <strong>OAuth Setup Note:</strong> Google Ads, GA4 & GSC share a single OAuth connection. Make sure Google Client ID & OAuth are authorized under <strong>Admin &rarr; Settings</strong>.
+          <strong>OAuth Setup Note:</strong> Google Ads, GA4 & GSC share a single OAuth connection. Make sure Google Client ID & OAuth are authorized under <strong>Admin &rarr; Settings</strong> (superadmin only).
         </div>
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
           <input type="checkbox" id="int-google-enabled" style="width:auto;margin:0">

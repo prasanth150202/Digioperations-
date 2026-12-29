@@ -90,7 +90,7 @@ function shopifyDailyFromQL(string $sub, string $token, string $start, string $e
 
 /**
  * Gross sales per day (price x quantity, before discounts, returns, tax and shipping), for the
- * Budget Tracker. Asked separately so a problem here never costs the reports their Total sales.
+ * Budget Tracker and the client reports. Asked separately so a problem here never costs the reports their Total sales.
  * Returns ['YYYY-MM-DD' => float] with every day of the range, or null when Shopify won't say.
  */
 function shopifyDailyGrossFromQL(string $sub, string $token, string $start, string $end): ?array {
@@ -365,13 +365,16 @@ function shopifyOrderChannel(?array $lastVisit, ?array $firstVisit): string {
 /**
  * Sales and orders per marketing channel, last non-direct click (Shopify's default model).
  * Every order lands in exactly one row, so rows add up to the store's Total sales.
- * Returns ['rows' => [['channel','traffic_type','sales','orders'], ...]] or ['error' => msg].
+ * 'gross' is the channel's gross sales, or null when Shopify won't give it.
+ * Returns ['rows' => [['channel','traffic_type','sales','gross','orders'], ...]] or ['error' => msg].
  */
 function shopifyQlAttribution(string $sub, string $token, string $start, string $end): array {
-    $r = shopifyQL($sub, $token,
-        "FROM sales SHOW total_sales, orders GROUP BY marketing_channel, traffic_type "
+    $ask = fn(string $show) => shopifyQL($sub, $token,
+        "FROM sales SHOW {$show} GROUP BY marketing_channel, traffic_type "
         . "WITH LAST_NON_DIRECT_CLICK_ATTRIBUTION SINCE {$start} UNTIL {$end} "
         . "ORDER BY total_sales__last_non_direct_click DESC LIMIT 500");
+    $r = $ask('total_sales, gross_sales, orders');
+    if (isset($r['error'])) $r = $ask('total_sales, orders');
     if (isset($r['error'])) return $r;
     $out = [];
     foreach ($r['rows'] as $row) {
@@ -384,6 +387,7 @@ function shopifyQlAttribution(string $sub, string $token, string $start, string 
             'channel' => trim((string)($row['marketing_channel'] ?? '')),
             'traffic_type' => strtolower(trim((string)($row['traffic_type'] ?? 'unknown'))),
             'sales' => round((float)$pick('total_sales'), 2),
+            'gross' => ($g = $pick('gross_sales')) === null ? null : round((float)$g, 2),
             'orders' => (int)$pick('orders'),
         ];
     }
