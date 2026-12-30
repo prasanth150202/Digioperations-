@@ -33,8 +33,25 @@ function callAI(string $system, string $userMsg, int $maxTokens = 1800): string 
     throw new Exception('No AI API key configured. Go to Admin → Settings to add your Claude or ChatGPT key.');
 }
 
+const CLAUDE_DEFAULT_MODEL = 'claude-opus-5-6';
+
+/** What the last AI call used: provider, model, tokens in and out, and why it stopped. */
+function aiUsage(?array $set = null): array {
+    static $u = [];
+    if ($set !== null) $u = $set;
+    return $u;
+}
+
+/** The chosen Claude model. The Claude 3 models are retired, so a saved one is replaced. */
+function claudeModel(): string {
+    $m = getSetting('anthropic_model', CLAUDE_DEFAULT_MODEL);
+    return $m === '' || str_starts_with($m, 'claude-3') ? CLAUDE_DEFAULT_MODEL : $m;
+}
+
 function callClaude(string $apiKey, string $system, string $userMsg, int $maxTokens): string {
-    $model = getSetting('anthropic_model', 'claude-3-5-sonnet-latest');
+    $model = claudeModel();
+    // Claude 5 models think before they answer and that counts towards max_tokens, so leave room for it.
+    if (preg_match('/^claude-[a-z]+-5/', $model)) $maxTokens += 8000;
     $payload = json_encode([
         'model'      => $model,
         'max_tokens' => $maxTokens,
@@ -52,11 +69,14 @@ function callClaude(string $apiKey, string $system, string $userMsg, int $maxTok
         'timeout' => 180,   // the monthly deck's full write-up can run past a minute
         'ignore_errors' => true,
     ]]);
-    $raw = file_get_contents('https://api.anthropic.com/v1/messages', false, $ctx);
+    $raw = file_get_contents(rtrim(getenv('ANTHROPIC_BASE_URL') ?: 'https://api.anthropic.com', '/') . '/v1/messages', false, $ctx);
     if ($raw === false) throw new Exception('Failed to connect to Anthropic API');
     $data = json_decode($raw, true);
     if (!empty($data['error'])) throw new Exception('Claude error: ' . ($data['error']['message'] ?? 'unknown'));
-    return $data['content'][0]['text'] ?? '';
+    aiUsage(['provider' => 'anthropic', 'model' => $model, 'in' => (int)($data['usage']['input_tokens'] ?? 0), 'out' => (int)($data['usage']['output_tokens'] ?? 0), 'stop' => (string)($data['stop_reason'] ?? '')]);
+    if (($data['stop_reason'] ?? '') === 'refusal') throw new Exception('Claude declined this request. Change the wording and try again.');
+    // The answer can follow a thinking block, so join the text blocks rather than reading the first one.
+    return implode('', array_map(fn($b) => ($b['type'] ?? '') === 'text' ? $b['text'] : '', $data['content'] ?? []));
 }
 
 function callOpenAI(string $apiKey, string $system, string $userMsg, int $maxTokens): string {
@@ -83,6 +103,8 @@ function callOpenAI(string $apiKey, string $system, string $userMsg, int $maxTok
     if ($raw === false) throw new Exception('Failed to connect to OpenAI API');
     $data = json_decode($raw, true);
     if (!empty($data['error'])) throw new Exception('OpenAI error: ' . ($data['error']['message'] ?? 'unknown'));
+    $stop = (string)($data['choices'][0]['finish_reason'] ?? '');
+    aiUsage(['provider' => 'openai', 'model' => $model, 'in' => (int)($data['usage']['prompt_tokens'] ?? 0), 'out' => (int)($data['usage']['completion_tokens'] ?? 0), 'stop' => $stop === 'length' ? 'max_tokens' : $stop]);
     return $data['choices'][0]['message']['content'] ?? '';
 }
 

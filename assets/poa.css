@@ -1,0 +1,51 @@
+/* Monthly plan of action */
+#page-poa{padding:8px 28px 0 12px}
+#page-poa{padding-bottom:0 !important}
+.poa{padding-bottom:16px}
+.poa-top{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+.poa-top .field{min-width:170px}
+.poa-steps{display:flex;gap:8px;margin:0 0 16px;overflow-x:auto;padding-bottom:2px}
+.poa-step{flex:1;min-width:170px;display:flex;align-items:center;gap:10px;text-align:left;padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:#fff;color:var(--body);cursor:pointer;font-size:14px;font-weight:600}
+.poa-step small{display:block;font-weight:400;font-size:12px;color:var(--mid)}
+.poa-step i{font-style:normal;width:26px;height:26px;border-radius:50%;background:var(--off);display:grid;place-items:center;flex-shrink:0;font-size:13px}
+.poa-step.on{border-color:var(--blue);background:var(--blue-soft);color:var(--blue-ink)}
+.poa-step.ok i{background:var(--greeng);color:var(--green)}
+.poa .card{margin-bottom:16px;overflow:visible}
+.poa .card>h3{font-size:16px;font-weight:600;color:var(--dark);margin-bottom:4px}
+.poa .hint{font-size:13px;color:var(--mid);margin-bottom:14px;max-width:80ch}
+.poa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.poa-grid.s{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+.poa .field textarea{height:auto;min-height:74px;resize:vertical}
+.poa .field.ask textarea{border-color:var(--amber);background:var(--amberg)}
+.poa-acts{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:16px}
+.poa-note{padding:12px 16px;border-radius:12px;font-size:13.5px;margin-bottom:16px;background:var(--blue-soft);color:var(--blue-ink)}
+.poa-note.warn{background:var(--amberg);color:#6B3A00}
+.poa-note.bad{background:var(--redg);color:#A50E0E}
+.poa-note ul{margin:4px 0 0 18px}
+.poa-chk{display:inline-flex;gap:8px;align-items:center;margin:0 16px 8px 0;font-size:14px;cursor:pointer}
+.poa-chk input,.poa-prod input[type=checkbox]{width:18px;height:18px;accent-color:var(--blue)}
+.poa-prod{border:1px solid var(--border);border-radius:12px;margin-bottom:10px;background:#fff}
+.poa-prod>header{display:flex;align-items:center;gap:12px;padding:12px 14px;flex-wrap:wrap}
+.poa-prod>header b{color:var(--dark);font-weight:600}
+.poa-prod>header .sp{flex:1}
+.poa-prod>div{padding:4px 14px 16px;border-top:1px solid var(--border)}
+.poa-per{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;margin-top:12px}
+.poa-tw{overflow-x:auto;border:1px solid var(--border);border-radius:12px;background:#fff}
+.poa-t{border-collapse:collapse;font-size:13px;width:max-content;min-width:100%}
+.poa-t th{position:sticky;top:0;background:var(--bg);text-align:left;font-weight:600;padding:10px;border-bottom:1px solid var(--border);color:var(--body);white-space:nowrap}
+.poa-t td{border-bottom:1px solid var(--border);border-right:1px solid var(--border);padding:0;vertical-align:top;min-width:130px}
+.poa-t td.long{min-width:230px}.poa-t td.number{min-width:76px}.poa-t td.x{min-width:44px;border-right:0}
+.poa-t td.plain{padding:9px 10px}
+.poa-t textarea,.poa-t input,.poa-t select{width:100%;border:0;background:transparent;padding:9px 10px;font-size:13px;color:var(--fg);line-height:1.45}
+.poa-t input[type=checkbox]{width:18px;flex-shrink:0}
+.poa-t textarea{resize:vertical;min-height:88px;display:block}
+.poa-t :is(textarea,input,select):focus{outline:2px solid var(--blue);outline-offset:-2px}
+.poa-t tr.flag td{background:var(--amberg)}
+.poa-t tr.why td{background:var(--amberg);padding:4px 10px 8px;font-size:12.5px;color:#6B3A00;border-right:0}
+.poa-t tfoot td{font-weight:600;padding:9px 10px;background:var(--bg)}
+.poa-x{border:0;background:none;color:var(--mid);cursor:pointer;width:32px;height:36px;font-size:15px;border-radius:8px}
+.poa-x:hover{color:var(--red);background:var(--redg)}
+.poa-bar{position:sticky;bottom:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid var(--border);border-radius:12px;padding:12px 16px;margin-top:16px;box-shadow:var(--sh);z-index:5}
+.poa-bar .sp{flex:1;font-size:13px;color:var(--mid)}
+.poa-sum{white-space:pre-wrap}
+@media(max-width:768px){#page-poa{padding:8px 12px 0}.poa-grid{grid-template-columns:1fr}.poa-step{min-width:150px}}

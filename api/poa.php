@@ -1,599 +1,307 @@
 <?php
+// Monthly plan of action. Order of work: brand profile → products and personas → monthly inputs → plan.
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/ai.php';
+require_once __DIR__ . '/poa_lib.php';
 
 $user   = requireAuth();
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
 requirePage($user, 'poa');
+session_write_close();      // AI requests are slow; don't hold up the person's other requests
+$who = $user['name'] ?? '';
 
-/** Stop here unless the user is assigned to this brand (looked up by id). */
-function poaNeedBrand(array $user, ?string $brandId): void {
-    $b = $brandId ? dbGet('SELECT slug FROM brands WHERE id=?', [$brandId]) : null;
+/** The brand, or stop: every route works on one brand the user is assigned to. */
+function poaBrand(array $user, ?string $id): array {
+    $b = $id ? dbGet('SELECT * FROM brands WHERE id=?', [$id]) : null;
     if (!$b || !canAccessBrand($user, $b['slug'])) json_err('Access denied', 403);
+    return $b;
 }
-// Every route that names a brand checks it here; the ones that load a saved POA by its id check below.
-foreach (array_merge([$_GET['brand_id'] ?? '', bodyGet('brand_id', '')], (array)bodyGet('brand_ids', [])) as $x) {
-    if ($x !== '' && $x !== null) poaNeedBrand($user, (string)$x);
+function poaRow(array $user, ?string $id): array {
+    $p = $id ? dbGet('SELECT * FROM poa_generations WHERE id=?', [$id]) : null;
+    if (!$p) json_err('POA not found', 404);
+    poaBrand($user, $p['brand_id']);
+    return $p;
+}
+function poaMonth(mixed $m): string {
+    if (!is_string($m) || !preg_match('/^20\d\d-(0[1-9]|1[0-2])$/', $m)) json_err('Choose a month');
+    return $m;
 }
 
-// Default reference dropdown options extracted from template
 $DEFAULT_DROPDOWNS = [
-    'content_styles' => [
-        'Product Demonstration', 'UGC / Problem–Solution', 'UGC / Product Demo', 
-        'Lifestyle UGC', 'Lifestyle Reel', 'Educational Reel', 'Comparison Reel', 
-        'Before-and-After Demo', 'Transformation Reel', 'Product Tutorial', 
-        'Product Explainer', 'Product Showcase', 'Split-Screen Demo'
-    ],
-    'creative_angles' => [
-        'Problem–Solution', 'Product Demonstration', 'Before-and-After', 'UGC', 
-        'Founder Story', 'Customer Testimonial', 'Ingredient Education', 
-        'Product Education', 'Recipe / Preparation', 'Comparison', 'Lifestyle', 
-        'Convenience', 'Price and Value', 'Offer-Led', 'Social Proof', 'Expert Explanation'
-    ],
-    'website_areas' => [
-        'Home Page', 'Product Page', 'Collection Page', 'Landing Page', 
-        'Bundle Page', 'Cart', 'Checkout', 'Navigation', 'Website Search', 'Mobile Website'
-    ],
-    'website_kpis' => [
-        'Conversion Rate', 'Add-to-Cart Rate', 'Cart-to-Checkout Rate', 'Checkout Conversion Rate', 
-        'Average Order Value', 'Bounce Rate', 'Product-Page Click Rate', 'Homepage Click-Through Rate', 
-        'Cart Abandonment Rate', 'Checkout Abandonment Rate', 'Lead Form Completion Rate'
-    ],
-    'retention_types' => [
-        'Scheduled Campaign', 'Behavioural Automation', 'Transactional Automation', 
-        'Replenishment Automation', 'Post-Purchase Flow', 'Win-Back Flow', 
-        'Community Activity', 'Product Launch', 'Seasonal Campaign'
-    ],
-    'retention_rfm' => [
-        'Prospects', 'Promising', 'Active', 'Loyal', 'Champions', 
-        'Needs attention', 'Almost lost', 'At risk', 'Previously loyal', 'Dormant'
-    ],
-    'retention_channels' => [
-        'Email Campaign', 'Email Automation', 'Email Newsletter', 'WhatsApp Business Message', 
-        'WhatsApp Broadcast', 'WhatsApp Channel', 'SMS', 'RCS Business Message', 'Telegram Channel'
-    ],
-    'team_roles' => [
-        'Media Buyer', 'Website Developer', 'Shopify Developer', 'UI/UX Designer', 
-        'Copywriter', 'Tracking Team', 'Creative Team', 'Product Team', 'Account Manager', 
-        'Retention Team', 'Email Marketing Team', 'WhatsApp Marketing Team', 'Designer', 'Video Editor'
-    ],
-    'statuses' => [
-        'Planned', 'Draft', 'Brief Ready', 'Assigned', 'In Production', 
-        'Review Pending', 'Revision Required', 'Approved', 'Delivered', 'Live', 'Testing', 'Completed', 'Paused'
-    ]
+    'content_styles' => ['Product Demonstration', 'UGC / Problem–Solution', 'UGC / Product Demo', 'Lifestyle UGC', 'Lifestyle Reel', 'Educational Reel', 'Comparison Reel', 'Before-and-After Demo', 'Transformation Reel', 'Product Tutorial', 'Product Explainer', 'Product Showcase', 'Split-Screen Demo', 'Static Image', 'Carousel'],
+    'creative_angles' => ['Problem–Solution', 'Product Demonstration', 'Before-and-After', 'UGC', 'Founder Story', 'Customer Testimonial', 'Ingredient Education', 'Product Education', 'Recipe / Preparation', 'Comparison', 'Lifestyle', 'Convenience', 'Price and Value', 'Offer-Led', 'Social Proof', 'Expert Explanation'],
+    'website_areas' => ['Home Page', 'Product Page', 'Collection Page', 'Landing Page', 'Bundle Page', 'Cart', 'Checkout', 'Navigation', 'Website Search', 'Mobile Website'],
+    'website_kpis' => ['Conversion Rate', 'Add-to-Cart Rate', 'Cart-to-Checkout Rate', 'Checkout Conversion Rate', 'Average Order Value', 'Bounce Rate', 'Product-Page Click Rate', 'Homepage Click-Through Rate', 'Cart Abandonment Rate', 'Checkout Abandonment Rate', 'Lead Form Completion Rate'],
+    'retention_types' => ['Scheduled Campaign', 'Behavioural Automation', 'Transactional Automation', 'Replenishment Automation', 'Post-Purchase Flow', 'Win-Back Flow', 'Community Activity', 'Product Launch', 'Seasonal Campaign'],
+    'retention_rfm' => ['Prospects', 'Promising', 'Active', 'Loyal', 'Champions', 'Needs attention', 'Almost lost', 'At risk', 'Previously loyal', 'Dormant'],
+    'retention_channels' => ['Email Campaign', 'Email Automation', 'Email Newsletter', 'WhatsApp Business Message', 'WhatsApp Broadcast', 'WhatsApp Channel', 'SMS', 'RCS Business Message', 'Telegram Channel'],
+    'team_roles' => ['Media Buyer', 'Account Manager', 'Copywriter', 'Designer', 'Video Editor', 'Creative Team', 'Website Developer', 'Shopify Developer', 'UI/UX Designer', 'Tracking Team', 'Product Team', 'Retention Team', 'Email Marketing Team', 'WhatsApp Marketing Team'],
+    'statuses' => ['Planned', 'Draft', 'Brief Ready', 'Assigned', 'In Production', 'Review Pending', 'Revision Required', 'Approved', 'Delivered', 'Live', 'Testing', 'Completed', 'Paused'],
 ];
-
-// Helper: Get merged dropdowns for a brand
-function getPoaDropdowns($brandId = null) {
+function getPoaDropdowns(string $brandId): array {
     global $DEFAULT_DROPDOWNS;
     $out = $DEFAULT_DROPDOWNS;
-
-    $rows = dbAll("SELECT list_category, item_value FROM poa_dropdown_lists WHERE (brand_id IS NULL OR brand_id = ?) AND is_active = 1 ORDER BY sort_order ASC, item_value ASC", [$brandId ?: '']);
-    foreach ($rows as $r) {
-        $cat = $r['list_category'];
-        $val = $r['item_value'];
-        if (!isset($out[$cat])) $out[$cat] = [];
-        if (!in_array($val, $out[$cat])) {
-            $out[$cat][] = $val;
-        }
-    }
+    foreach (dbAll('SELECT list_category,item_value FROM poa_dropdown_lists WHERE (brand_id IS NULL OR brand_id=?) AND is_active=1 ORDER BY sort_order,item_value', [$brandId]) as $r)
+        if (!in_array($r['item_value'], $out[$r['list_category']] ?? [], true)) $out[$r['list_category']][] = $r['item_value'];
     return $out;
 }
 
-// ── GET /api/poa.php?action=brand_context ──────────────────────────────────────
-if ($method === 'GET' && $action === 'brand_context') {
-    $brandId = $_GET['brand_id'] ?? '';
-    $month   = $_GET['month'] ?? date('Y-m');
-    if (!$brandId) json_err("Brand ID required");
+function poaProfile(string $brandId): array {
+    $r = dbGet('SELECT * FROM poa_brand_profiles WHERE brand_id=?', [$brandId]);
+    return $r ? [poaCleanProfile(json_decode($r['profile_json'], true) ?: []), $r['status'], $r] : [null, 'none', null];
+}
+/** id => product with its details */
+function poaProducts(string $brandId): array {
+    $out = [];
+    foreach (dbAll('SELECT * FROM poa_products WHERE brand_id=? ORDER BY name', [$brandId]) as $r)
+        $out[$r['id']] = ['id' => $r['id'], 'name' => $r['name'], 'status' => $r['status'], 'details' => poaCleanProduct(json_decode($r['details_json'], true) ?: [])];
+    return $out;
+}
+/** Target and actual sales and spend of one month from the Budget Tracker, or null. */
+function poaBudgetMonth(string $brandId, string $month): ?array {
+    [$y, $m] = array_map('intval', explode('-', $month));
+    $b = dbGet('SELECT * FROM budget_months WHERE brand_id=? AND year=? AND month=? LIMIT 1', [$brandId, $y, $m]);
+    if (!$b) return null;
+    $cfg = json_decode($b['channels'] ?? '', true) ?: []; $sales = $spend = 0.0;
+    foreach (dbAll('SELECT * FROM budget_days WHERE month_id=?', [$b['id']]) as $d) { $t = budgetDayTotals($d, $cfg); $sales += (float)$t['sales']; $spend += (float)$t['spend']; }
+    return ['revenue' => (float)$b['revenue_target'], 'roas' => (float)$b['overall_roas'], 'sales' => round($sales), 'spend' => round($spend), 'actual_roas' => $spend > 0 ? round($sales / $spend, 2) : null];
+}
+function poaPrevMonth(string $m): string { return date('Y-m', strtotime("$m-01 -1 month")); }
 
-    $brand = dbGet("SELECT * FROM brands WHERE id = ?", [$brandId]);
-    if (!$brand) json_err("Brand not found");
-
-    $parts = explode('-', $month);
-    $yVal  = (int)($parts[0] ?? date('Y'));
-    $mVal  = (int)($parts[1] ?? date('m'));
-
-    $budgetMonth = dbGet("SELECT * FROM budget_months WHERE brand_id = ? AND year = ? AND month = ? LIMIT 1", [$brandId, $yVal, $mVal]);
-    if (!$budgetMonth) {
-        $budgetMonth = dbGet("SELECT * FROM budget_months WHERE brand_id = ? ORDER BY year DESC, month DESC LIMIT 1", [$brandId]);
-    }
-
-    $targetRevenue = (float)($budgetMonth['revenue_target'] ?? 400000);
-    $targetRoas    = (float)($budgetMonth['overall_roas'] ?? 3.5);
-    $targetBudget  = $targetRoas > 0 ? round($targetRevenue / $targetRoas, 2) : 100000;
-
-    // Calculate actuals to date if budget month exists
-    $actualSales = 0;
-    $actualSpend = 0;
-    if ($budgetMonth) {
-        $dayRows = dbAll("SELECT * FROM budget_days WHERE month_id = ?", [$budgetMonth['id']]);
-        foreach ($dayRows as $dr) {
-                // The same totals as the Budget Tracker: every order counted once.
-                $tot = budgetDayTotals($dr, json_decode($budgetMonth['channels'] ?? '', true) ?: []);
-                $actualSales += (float)$tot['sales'];
-                $actualSpend += (float)$tot['spend'];
-            }
-    }
-
-    // Products catalog
-    $productRows = dbAll("SELECT DISTINCT product_name FROM pricing_logs WHERE brand_id = ? AND product_name != '' LIMIT 10", [$brandId]);
-    $products = array_column($productRows, 'product_name');
-    if (empty($products)) $products = ['Hero Product A', 'Bestseller Combo B', 'Trial Pack C'];
-
-    // Consultant Intelligence
-    $intel = dbGet("SELECT * FROM consultant_generations WHERE brand_id = ? ORDER BY created_at DESC LIMIT 1", [$brandId]);
-    $crawled = json_decode($intel['crawled_json'] ?? '{}', true);
-
-    json_out([
-        'ok'             => true,
-        'brand_id'       => $brandId,
-        'brand_name'     => $brand['name'],
-        'month'          => $month,
-        'target_revenue' => $targetRevenue,
-        'target_budget'  => $targetBudget,
-        'target_roas'    => $targetRoas,
-        'actual_sales'   => round($actualSales, 2),
-        'actual_spend'   => round($actualSpend, 2),
-        'products'       => $products,
-        'category'       => $crawled['brand_overview']['category'] ?? 'D2C Ecommerce',
-        'mission'        => $crawled['brand_overview']['mission']  ?? 'Premium D2C Quality'
-    ]);
+/** A saved POA the way the screen reads it. */
+function poaOut(array $p): array {
+    $extra = json_decode($p['extra_json'] ?? '', true) ?: null;
+    $tabs = poaTabs($extra['profile'] ?? null); $rows = [];
+    foreach ($tabs as $t => $_) $rows[$t] = json_decode($p[$t . '_json'] ?: '[]', true) ?: [];
+    $u = dbGet('SELECT COALESCE(SUM(tokens_in),0) i, COALESCE(SUM(tokens_out),0) o FROM poa_ai_log WHERE poa_id=?', [$p['id']]);
+    return ['id' => $p['id'], 'brand_id' => $p['brand_id'], 'month' => $p['poa_month'], 'created_by' => $p['created_by'], 'created_at' => $p['created_at'], 'updated_at' => $p['updated_at'],
+        'old' => $extra === null, 'overview' => json_decode($p['overview_json'] ?: '{}', true) ?: [], 'tabs' => $tabs, 'rows' => $rows,
+        'inputs' => $extra['inputs'] ?? null, 'chosen' => $extra['chosen'] ?? [], 'done' => $extra['done'] ?? [], 'tokens' => ['in' => (int)$u['i'], 'out' => (int)$u['o']]];
+}
+function poaFlagAll(array $rows, array $extra, string $brandId, string $brandName): array {
+    $products = array_column($extra['chosen'], 'name'); $others = poaOtherLines($brandId);
+    foreach ($rows as $t => $r) $rows[$t] = poaFlag($t, $r, array_merge([$brandName], $products), $products, $others);
+    return $rows;
 }
 
-// ── GET /api/poa.php?action=list ─────────────────────────────────────────────
+// ── Everything the screen needs for one brand and month ──────
+if ($method === 'GET' && $action === 'context') {
+    $brand = poaBrand($user, $_GET['brand_id'] ?? ''); $month = poaMonth($_GET['month'] ?? '');
+    [$profile, $status, $pr] = poaProfile($brand['id']);
+    $in = dbGet('SELECT * FROM poa_inputs WHERE brand_id=? AND poa_month=?', [$brand['id'], $month]);
+    $last = $in ? null : dbGet('SELECT inputs_json FROM poa_inputs WHERE brand_id=? AND poa_month<? ORDER BY poa_month DESC LIMIT 1', [$brand['id'], $month]);
+    $poa = dbGet('SELECT * FROM poa_generations WHERE brand_id=? AND poa_month=? ORDER BY created_at DESC LIMIT 1', [$brand['id'], $month]);
+    $mem = json_decode($brand['memory_json'] ?? '{}', true) ?: [];
+    $u = dbGet('SELECT COALESCE(SUM(tokens_in),0) i, COALESCE(SUM(tokens_out),0) o FROM poa_ai_log WHERE brand_id=? AND created_at>=?', [$brand['id'], date('Y-m-01')]);
+    json_out(['ok' => true, 'brand' => ['id' => $brand['id'], 'name' => $brand['name'], 'slug' => $brand['slug']], 'month' => $month,
+        'profile' => $profile ?? poaCleanProfile(['website' => $mem['websiteUrl'] ?? '', 'channels' => []]), 'profile_status' => $status, 'profile_by' => $pr['updated_by'] ?? '',
+        'profile_fields' => POA_PROFILE, 'products' => array_values(poaProducts($brand['id'])),
+        'inputs' => $in ? poaCleanInputs(json_decode($in['inputs_json'], true) ?: []) : null,
+        // A new month starts with last month's team only; targets and offers are entered fresh.
+        'last_team' => $last ? (json_decode($last['inputs_json'], true)['team'] ?? []) : [],
+        'budget' => poaBudgetMonth($brand['id'], $month), 'previous' => poaBudgetMonth($brand['id'], poaPrevMonth($month)),
+        'dropdowns' => getPoaDropdowns($brand['id']), 'poa' => $poa ? poaOut($poa) : null, 'tokens_month' => ['in' => (int)$u['i'], 'out' => (int)$u['o']],
+        'can_shopify' => $user['role'] === 'superadmin' || in_array('pricing', (array)$user['pages'], true)]);
+}
+
 if ($method === 'GET' && $action === 'list') {
-    $brandId = $_GET['brand_id'] ?? '';
-    $where  = "";
-    $params = [];
-    if ($brandId) {
-        $where = "WHERE brand_id = ?";
-        $params[] = $brandId;
-    }
-    $rows = dbAll("SELECT id, brand_id, brand_name, poa_month, status, created_by, created_at, updated_at FROM poa_generations $where ORDER BY poa_month DESC, created_at DESC", $params);
-    if ($user['role'] !== 'superadmin' && $user['brands'] !== '*') {
-        $mine = array_flip(array_column(array_filter(dbAll('SELECT id,slug FROM brands'), fn($b) => canAccessBrand($user, $b['slug'])), 'id'));
-        $rows = array_values(array_filter($rows, fn($r) => isset($mine[$r['brand_id']])));
-    }
-    json_out(['ok' => true, 'list' => $rows]);
+    $brand = poaBrand($user, $_GET['brand_id'] ?? '');
+    json_out(['ok' => true, 'list' => dbAll('SELECT id,poa_month,created_by,created_at,updated_at,extra_json IS NULL AS old FROM poa_generations WHERE brand_id=? ORDER BY poa_month DESC,created_at DESC', [$brand['id']])]);
 }
 
-// ── GET /api/poa.php?action=load ─────────────────────────────────────────────
-if ($method === 'GET' && $action === 'load') {
-    $id      = $_GET['id'] ?? '';
-    $brandId = $_GET['brand_id'] ?? '';
-    $month   = $_GET['month'] ?? '';
+if ($method === 'GET' && $action === 'load') json_out(['ok' => true, 'poa' => poaOut(poaRow($user, $_GET['id'] ?? ''))]);
 
-    $poa = null;
-    if ($id) {
-        $poa = dbGet("SELECT * FROM poa_generations WHERE id = ?", [$id]);
-    } else if ($brandId) {
-        if ($month) {
-            $poa = dbGet("SELECT * FROM poa_generations WHERE brand_id = ? AND (poa_month = ? OR poa_month LIKE ?) ORDER BY created_at DESC LIMIT 1", [$brandId, $month, "%" . substr($month, 0, 7) . "%"]);
-        }
-        if (!$poa) {
-            $poa = dbGet("SELECT * FROM poa_generations WHERE brand_id = ? ORDER BY created_at DESC LIMIT 1", [$brandId]);
-        }
+// ── Step 1: brand profile ────────────────────────────────────
+if ($method === 'POST' && $action === 'save_profile') {
+    $brand = poaBrand($user, bodyGet('brand_id')); $p = poaCleanProfile((array)bodyGet('profile', [])); $ok = !empty(body()['approve']);
+    if ($ok) {
+        $gap = [];
+        foreach (POA_PROFILE as $k => [$h, , $need]) if ($need && ($p[$k] === '' || str_contains($p[$k], 'Ask the client:'))) $gap[] = $h;
+        if (!$p['channels']) $gap[] = 'Ad channels';
+        if ($gap) json_err('Fill these before approving: ' . implode(', ', $gap));
+    }
+    dbRun('INSERT INTO poa_brand_profiles (brand_id,profile_json,status,updated_by) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE profile_json=VALUES(profile_json),status=VALUES(status),updated_by=VALUES(updated_by)',
+        [$brand['id'], json_encode($p, JSON_UNESCAPED_UNICODE), $ok ? 'approved' : 'draft', $who]);
+    auditLog($user['id'], $who, $ok ? 'POA_PROFILE_APPROVED' : 'POA_PROFILE_SAVED', $brand['name']);
+    json_out(['ok' => true, 'profile' => $p, 'status' => $ok ? 'approved' : 'draft']);
+}
+
+// Returns a draft to check on screen; nothing is saved until the person saves it.
+if ($method === 'POST' && $action === 'draft_profile') {
+    set_time_limit(240);
+    $brand = poaBrand($user, bodyGet('brand_id')); $url = poaStr(bodyGet('website', ''), 300); $notes = poaStr(bodyGet('notes', ''), 4000);
+    if ($url !== '' && !preg_match('#^https?://#i', $url)) $url = 'https://' . $url;
+    $mem = array_diff_key(json_decode($brand['memory_json'] ?? '{}', true) ?: [], array_flip(['accountManager', 'accountEmail', 'accountPhone', 'founderName']));
+    $ci = dbGet('SELECT crawled_json FROM consultant_generations WHERE brand_id=? ORDER BY created_at DESC LIMIT 1', [$brand['id']]);
+    $crawl = array_intersect_key(json_decode($ci['crawled_json'] ?? '{}', true) ?: [], array_flip(['brand_overview', 'products', 'brand_identity', 'usps', 'competitors', 'customer_voice']));
+    $site = '';
+    if ($url !== '' && filter_var($url, FILTER_VALIDATE_URL)) { require_once __DIR__ . '/intelligence.php'; $site = mb_convert_encoding(jinaRead($url, 7000), 'UTF-8', 'UTF-8'); }
+    $products = array_map(fn($p) => ['name' => $p['name'], 'price' => $p['details']['price'], 'facts' => $p['details']['facts']], array_values(poaProducts($brand['id'])));
+    if ($site === '' && $notes === '' && !$crawl && !$mem) json_err('There is nothing to work from yet. Add the website address or a few notes about the brand.');
+    $months = [];
+    for ($m = date('Y-m'), $i = 0; $i < 3; $i++, $m = poaPrevMonth($m)) if ($x = poaBudgetMonth($brand['id'], $m)) $months[$m] = ['sales' => $x['sales'], 'ad_spend' => $x['spend'], 'roas' => $x['actual_roas']];
+    $facts = array_filter(['brand' => $brand['name'], 'industry' => $brand['industry'], 'team_notes' => $notes, 'website_text' => $site, 'saved_brand_memory' => $mem, 'earlier_research' => $crawl, 'products' => array_slice($products, 0, 40), 'recent_months' => $months]);
+    $d = poaAsk('Brand profile', POA_SYSTEM, poaProfilePrompt($facts), 4000, $brand['id'], null, $who);
+    json_out(['ok' => true, 'profile' => poaCleanProfile(['website' => $url] + $d), 'site_read' => $site !== '', 'usage' => aiUsage()]);
+}
+
+// ── Step 2: products and personas ────────────────────────────
+if ($method === 'POST' && $action === 'import_products') {
+    $brand = poaBrand($user, bodyGet('brand_id'));
+    $have = array_flip(array_map(fn($p) => mb_strtolower($p['name']), poaProducts($brand['id']))); $added = $skipped = 0;
+    foreach (dbAll('SELECT * FROM pricing_products WHERE brand_id=?', [$brand['id']]) as $r) {
+        $name = trim($r['name']);
+        if (!poaRealName($name)) { $skipped++; continue; }
+        if (isset($have[mb_strtolower($name)])) continue;
+        $prices = array_filter(array_map(fn($v) => (float)($v['selling'] ?? 0), json_decode($r['variants_json'] ?: '[]', true) ?: []));
+        dbRun('INSERT INTO poa_products (id,brand_id,name,details_json,updated_by) VALUES (?,?,?,?,?)', [uuid4(), $brand['id'], mb_substr($name, 0, 255),
+            json_encode(poaCleanProduct(['price' => $prices ? min($prices) : 0, 'cost' => (float)$r['mfg_per_pc']]), JSON_UNESCAPED_UNICODE), $who]);
+        $have[mb_strtolower($name)] = 1; $added++;
+    }
+    json_out(['ok' => true, 'added' => $added, 'skipped' => $skipped, 'products' => array_values(poaProducts($brand['id']))]);
+}
+
+if ($method === 'POST' && $action === 'save_product') {
+    $brand = poaBrand($user, bodyGet('brand_id')); $in = (array)bodyGet('product', []); $id = (string)($in['id'] ?? ''); $name = poaStr($in['name'] ?? '', 255); $d = poaCleanProduct((array)($in['details'] ?? [])); $ok = !empty(body()['approve']);
+    if (!poaRealName($name)) json_err('Enter the real product name');
+    foreach (poaProducts($brand['id']) as $p) if ($p['id'] !== $id && mb_strtolower($p['name']) === mb_strtolower($name)) json_err("$name is already in the list");
+    if ($ok) {
+        if (!$d['personas']) json_err('Add at least one persona before approving');
+        foreach ($d['personas'] as $x) if ($x['pain'] === '' || $x['value'] === '') json_err("Fill the pain point and value proposition for \"{$x['name']}\"");
+    }
+    if ($id !== '') {
+        if (!dbGet('SELECT id FROM poa_products WHERE id=? AND brand_id=?', [$id, $brand['id']])) json_err('Product not found', 404);
+        dbRun('UPDATE poa_products SET name=?,details_json=?,status=?,updated_by=? WHERE id=?', [$name, json_encode($d, JSON_UNESCAPED_UNICODE), $ok ? 'approved' : 'draft', $who, $id]);
     } else {
-        json_err("ID or brand_id required");
+        $id = uuid4();
+        dbRun('INSERT INTO poa_products (id,brand_id,name,details_json,status,updated_by) VALUES (?,?,?,?,?,?)', [$id, $brand['id'], $name, json_encode($d, JSON_UNESCAPED_UNICODE), $ok ? 'approved' : 'draft', $who]);
     }
+    json_out(['ok' => true, 'id' => $id, 'products' => array_values(poaProducts($brand['id']))]);
+}
 
-    if (!$poa) {
-        json_out(['ok' => true, 'empty' => true]);
+if ($method === 'POST' && $action === 'delete_product') {
+    $brand = poaBrand($user, bodyGet('brand_id'));
+    dbRun('DELETE FROM poa_products WHERE id=? AND brand_id=?', [(string)bodyGet('id', ''), $brand['id']]);
+    json_out(['ok' => true, 'products' => array_values(poaProducts($brand['id']))]);
+}
+
+if ($method === 'POST' && $action === 'draft_personas') {
+    set_time_limit(240);
+    $brand = poaBrand($user, bodyGet('brand_id')); [$profile, $status] = poaProfile($brand['id']);
+    if ($status !== 'approved') json_err('Approve the brand profile first, so the personas follow it');
+    $all = poaProducts($brand['id']); $pick = array_slice(array_values(array_intersect_key($all, array_flip(array_filter((array)bodyGet('ids', []), 'is_string')))), 0, 5);
+    if (!$pick) json_err('Tick the products to draft');
+    $facts = ['brand' => $brand['name'], 'profile' => array_diff_key($profile, array_flip(['tabs', 'extra', 'colour'])),
+        'products_to_draft' => array_map(fn($p) => ['name' => $p['name']] + array_filter(array_diff_key($p['details'], ['personas' => 1])), $pick), 'other_products' => array_slice(array_values(array_diff(array_column($all, 'name'), array_column($pick, 'name'))), 0, 40)];
+    $d = poaAsk('Personas', POA_SYSTEM, poaPersonaPrompt($facts), 1200 * count($pick) + 800, $brand['id'], null, $who); $n = 0;
+    foreach ($pick as $p) foreach ((array)($d['products'] ?? []) as $r) {
+        if (!is_array($r) || mb_strtolower(poaStr($r['name'] ?? '')) !== mb_strtolower($p['name'])) continue;
+        $new = poaCleanProduct(['personas' => $r['personas'] ?? []] + $p['details']);
+        if (!$new['personas']) continue;
+        dbRun("UPDATE poa_products SET details_json=?,status='draft',updated_by=? WHERE id=?", [json_encode($new, JSON_UNESCAPED_UNICODE), $who, $p['id']]); $n++;
     }
-    poaNeedBrand($user, $poa['brand_id']);
-
-    json_out([
-        'ok'                 => true,
-        'id'                 => $poa['id'],
-        'brand_id'           => $poa['brand_id'],
-        'brand_name'         => $poa['brand_name'],
-        'poa_month'          => $poa['poa_month'],
-        'overview'           => json_decode($poa['overview_json']      ?: '{}', true),
-        'communication'      => json_decode($poa['communication_json'] ?: '[]', true),
-        'competitors'        => json_decode($poa['competitors_json']   ?: '[]', true),
-        'website'            => json_decode($poa['website_json']       ?: '[]', true),
-        'creative'           => json_decode($poa['creative_json']      ?: '[]', true),
-        'retention'          => json_decode($poa['retention_json']     ?: '[]', true),
-        'status'             => $poa['status'],
-        'created_by'         => $poa['created_by'],
-        'created_at'         => $poa['created_at'],
-        'updated_at'         => $poa['updated_at'],
-    ]);
+    if (!$n) json_err('The AI answer did not match the products, so nothing was changed. Try again.', 422);
+    json_out(['ok' => true, 'drafted' => $n, 'products' => array_values(poaProducts($brand['id'])), 'usage' => aiUsage()]);
 }
 
-// ── GET /api/poa.php?action=dropdowns ────────────────────────────────────────
-if ($method === 'GET' && $action === 'dropdowns') {
-    $brandId = $_GET['brand_id'] ?? null;
-    json_out([
-        'ok'        => true,
-        'dropdowns' => getPoaDropdowns($brandId)
-    ]);
+// ── Step 3: monthly inputs ───────────────────────────────────
+if ($method === 'POST' && $action === 'save_inputs') {
+    $brand = poaBrand($user, bodyGet('brand_id')); $month = poaMonth(bodyGet('month')); $in = poaCleanInputs((array)bodyGet('inputs', []));
+    dbRun('INSERT INTO poa_inputs (brand_id,poa_month,inputs_json,updated_by) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE inputs_json=VALUES(inputs_json),updated_by=VALUES(updated_by)', [$brand['id'], $month, json_encode($in, JSON_UNESCAPED_UNICODE), $who]);
+    [$profile, $status] = poaProfile($brand['id']);
+    json_out(['ok' => true, 'inputs' => $in, 'missing' => poaMissing($profile, $status, $in, poaChosen($in, poaProducts($brand['id'])))]);
 }
 
-// ── POST /api/poa.php?action=save_dropdowns ──────────────────────────────────
-if ($method === 'POST' && $action === 'save_dropdowns') {
-    $b        = body();
-    $brandId  = $b['brand_id'] ?? null;
-    $category = trim($b['category'] ?? '');
-    $value    = trim($b['value'] ?? '');
-
-    if (!$category || !$value) json_err("Category and value required");
-
-    $id = uuid4();
-    dbRun("INSERT INTO poa_dropdown_lists (id, brand_id, list_category, item_value, is_active) VALUES (?, ?, ?, ?, 1)", [$id, $brandId, $category, $value]);
-
-    json_out(['ok' => true, 'id' => $id, 'dropdowns' => getPoaDropdowns($brandId)]);
+// ── Step 4: the plan ─────────────────────────────────────────
+// start makes an empty plan from the saved inputs; generate then fills it a few tabs at a time, so
+// each request stays short and one that fails can be tried again on its own.
+if ($method === 'POST' && $action === 'start') {
+    $brand = poaBrand($user, bodyGet('brand_id')); $month = poaMonth(bodyGet('month'));
+    $row = dbGet('SELECT inputs_json FROM poa_inputs WHERE brand_id=? AND poa_month=?', [$brand['id'], $month]);
+    $in = poaCleanInputs(json_decode($row['inputs_json'] ?? '{}', true) ?: []); [$profile, $status] = poaProfile($brand['id']);
+    $chosen = poaChosen($in, poaProducts($brand['id']));
+    if ($miss = poaMissing($profile, $status, $in, $chosen)) json_err('Before generating: ' . implode('. ', $miss) . '.');
+    $id = uuid4(); $t = $in['targets']; $fmt = fn($n) => '₹' . number_format($n);
+    $ov = ['executive_summary' => '', 'target_revenue' => $fmt($t['revenue']), 'target_roas' => $t['roas'] . 'x', 'primary_kpi' => $profile['primary_kpi'], 'milestones' => [], 'team' => $in['team']];
+    dbRun("INSERT INTO poa_generations (id,brand_id,brand_name,poa_month,overview_json,communication_json,competitors_json,website_json,creative_json,retention_json,created_by,extra_json) VALUES (?,?,?,?,?,'[]','[]','[]','[]','[]',?,?)",
+        [$id, $brand['id'], $brand['name'], $month, json_encode($ov, JSON_UNESCAPED_UNICODE), $who ?: 'System', json_encode(['inputs' => $in, 'profile' => $profile, 'chosen' => $chosen, 'done' => []], JSON_UNESCAPED_UNICODE)]);
+    auditLog($user['id'], $who, 'POA_CREATED', $brand['name'] . ' ' . $month);
+    json_out(['ok' => true, 'poa' => poaOut(dbGet('SELECT * FROM poa_generations WHERE id=?', [$id]))]);
 }
 
-// ── POST /api/poa.php?action=save ────────────────────────────────────────────
-if ($method === 'POST' && $action === 'save') {
-    $b             = body();
-    $poaId         = $b['id'] ?? '';
-    $brandId       = $b['brand_id'] ?? '';
-    $brandName     = $b['brand_name'] ?? '';
-    $poaMonth      = $b['poa_month'] ?? date('Y-m');
-    $overview      = is_array($b['overview'] ?? null)      ? json_encode($b['overview'])      : '{}';
-    $communication = is_array($b['communication'] ?? null) ? json_encode($b['communication']) : '[]';
-    $competitors   = is_array($b['competitors'] ?? null)   ? json_encode($b['competitors'])   : '[]';
-    $website       = is_array($b['website'] ?? null)       ? json_encode($b['website'])       : '[]';
-    $creative      = is_array($b['creative'] ?? null)      ? json_encode($b['creative'])      : '[]';
-    $retention     = is_array($b['retention'] ?? null)     ? json_encode($b['retention'])     : '[]';
-
-    if (!$brandId) json_err("Brand ID is required");
-
-    if ($poaId) {
-        $existing = dbGet("SELECT id FROM poa_generations WHERE id = ?", [$poaId]);
-        if ($existing) {
-            dbRun("UPDATE poa_generations SET brand_name=?, poa_month=?, overview_json=?, communication_json=?, competitors_json=?, website_json=?, creative_json=?, retention_json=?, updated_at=NOW() WHERE id=?", 
-                [$brandName, $poaMonth, $overview, $communication, $competitors, $website, $creative, $retention, $poaId]);
-            json_out(['ok' => true, 'id' => $poaId]);
-        }
-    }
-
-    $newId = uuid4();
-    dbRun("INSERT INTO poa_generations (id, brand_id, brand_name, poa_month, overview_json, communication_json, competitors_json, website_json, creative_json, retention_json, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [$newId, $brandId, $brandName, $poaMonth, $overview, $communication, $competitors, $website, $creative, $retention, $user['name'] ?? 'System']);
-
-    json_out(['ok' => true, 'id' => $newId]);
-}
-
-// ── POST /api/poa.php?action=generate ─────────────────────────────────────────
 if ($method === 'POST' && $action === 'generate') {
-    $b        = body();
-    $brandIds = $b['brand_ids'] ?? [];
-    $month    = $b['month'] ?? date('Y-m');
-
-    if (empty($brandIds)) json_err("Select at least one brand to generate POA");
-
-    $results = [];
-    $parts = explode('-', $month);
-    $yVal  = (int)($parts[0] ?? date('Y'));
-    $mVal  = (int)($parts[1] ?? date('m'));
-
-    foreach ($brandIds as $brandId) {
-        $brand = dbGet("SELECT * FROM brands WHERE id = ?", [$brandId]);
-        if (!$brand) continue;
-
-        // 1. Ingest actual brand sales numbers & monthly budget
-        $budgetMonth = dbGet("SELECT * FROM budget_months WHERE brand_id = ? AND year = ? AND month = ? LIMIT 1", [$brandId, $yVal, $mVal]);
-        if (!$budgetMonth) {
-            $budgetMonth = dbGet("SELECT * FROM budget_months WHERE brand_id = ? ORDER BY year DESC, month DESC LIMIT 1", [$brandId]);
-        }
-
-        $targetRevenue = (float)($b['override_target_revenue'] ?? $budgetMonth['revenue_target'] ?? 400000);
-        $targetRoas    = (float)($b['override_target_roas']    ?? $budgetMonth['overall_roas']   ?? 3.5);
-        $targetBudget  = $targetRoas > 0 ? round($targetRevenue / $targetRoas, 2) : 100000;
-
-        // Actual sales & spend calculations from budget_days
-        $actualSales = 0;
-        $actualSpend = 0;
-        if ($budgetMonth) {
-            $dayRows = dbAll("SELECT * FROM budget_days WHERE month_id = ?", [$budgetMonth['id']]);
-            foreach ($dayRows as $dr) {
-                // The same totals as the Budget Tracker: every order counted once.
-                $tot = budgetDayTotals($dr, json_decode($budgetMonth['channels'] ?? '', true) ?: []);
-                $actualSales += (float)$tot['sales'];
-                $actualSpend += (float)$tot['spend'];
-            }
-        }
-
-        // Product catalog ingestion
-        $productRows = dbAll("SELECT DISTINCT product_name FROM pricing_logs WHERE brand_id = ? AND product_name != '' LIMIT 10", [$brandId]);
-        $products = array_column($productRows, 'product_name');
-        if (empty($products)) $products = ['Hero Product', 'Combo Pack', 'Starter Pack'];
-
-        // Brand intelligence ingestion
-        $intel = dbGet("SELECT * FROM consultant_generations WHERE brand_id = ? ORDER BY created_at DESC LIMIT 1", [$brandId]);
-        $crawled = json_decode($intel['crawled_json'] ?? '{}', true);
-        $dropdowns = getPoaDropdowns($brandId);
-
-        $brandCategory = $crawled['brand_overview']['category'] ?? 'D2C Ecommerce';
-        $brandMission  = $crawled['brand_overview']['mission']  ?? 'Premium D2C Quality';
-
-        // Read user strategy brief inputs
-        $bTone      = !empty($b['brand_tone']) ? $b['brand_tone'] : 'Empathetic, Warm & Trustworthy';
-        $bOffer     = !empty($b['monthly_offer']) ? $b['monthly_offer'] : 'Special Monthly Combo Offer';
-        $bProblems  = !empty($b['brand_problems']) ? $b['brand_problems'] : 'Meta CAC spike & mobile PDP drop-off';
-        $bFixes     = !empty($b['desired_fixes']) ? $b['desired_fixes'] : 'Sticky Add-to-Cart bar on PDP & UGC video testing';
-        $bAudience  = !empty($b['target_audience']) ? $b['target_audience'] : 'Target D2C Segment';
-        $bPain      = !empty($b['pain_points']) ? $b['pain_points'] : 'Convenience and product quality concerns';
-        $bComp      = !empty($b['competitors']) ? $b['competitors'] : 'Category Leader Competitors';
-
-        if (!empty($b['focus_products'])) {
-            $userProds = array_map('trim', explode(',', $b['focus_products']));
-            if (!empty($userProds)) $products = array_merge($userProds, $products);
-        }
-
-        // 2. Build deep AI prompt
-        $prompt = "You are a Senior D2C Growth Director and Media Buyer generating a 6-sheet Monthly Plan of Action (POA) for '{$brand['name']}' for {$month}.\n\n";
-        $prompt .= "INGESTED BRAND METRICS & STRATEGY BRIEF:\n";
-        $prompt .= "- Brand Name: {$brand['name']}\n";
-        $prompt .= "- Category & Mission: {$brandCategory} · {$brandMission}\n";
-        $prompt .= "- Communication Tone: {$bTone}\n";
-        $prompt .= "- Target Monthly Revenue: ₹" . number_format($targetRevenue) . "\n";
-        $prompt .= "- Target Monthly Ad Spend: ₹" . number_format($targetBudget) . "\n";
-        $prompt .= "- Target Blended ROAS: " . number_format($targetRoas, 2) . "x\n";
-        $prompt .= "- Monthly Hero Offer: {$bOffer}\n";
-        $prompt .= "- CURRENT BRAND PROBLEMS / BOTTLENECKS: {$bProblems}\n";
-        $prompt .= "- REQUIRED STRATEGIC FIXES & PRIORITIES: {$bFixes}\n";
-        $prompt .= "- Primary Target Audience: {$bAudience}\n";
-        $prompt .= "- Core Customer Pain Points: {$bPain}\n";
-        $prompt .= "- Competitor Benchmarks: {$bComp}\n";
-        $prompt .= "- Focus Catalog Products: " . implode(', ', array_unique($products)) . "\n\n";
-
-        $prompt .= "Return ONLY a valid JSON object matching this exact structure:\n";
-        $prompt .= "{\n";
-        $prompt .= '  "overview": { "executive_summary": "...", "target_revenue": "...", "target_roas": "...", "primary_kpi": "Blended ROAS", "milestones": ["...", "..."], "team": { "Media Buyer": "...", "Copywriter": "..." } },' . "\n";
-        $prompt .= '  "communication": [ { "product": "...", "priority": "High", "priority_reason": "Hero Product", "audience": "...", "pain_point": "...", "desired_action": "...", "value_prop": "...", "claims": "...", "angle": "...", "status": "Planned" } ],' . "\n";
-        $prompt .= '  "competitors": [ { "competitor": "...", "product": "...", "offer": "...", "positioning": "...", "creative_angle": "...", "test_idea": "..." } ],' . "\n";
-        $prompt .= '  "website": [ { "page_area": "Home Page", "problem": "...", "required_change": "...", "kpi_to_improve": "Conversion Rate", "priority": "High", "assigned_to": "Website Developer", "status": "Planned" } ],' . "\n";
-        $prompt .= '  "creative": [ { "product": "...", "angle": "...", "content_style": "Product Demonstration", "hook_idea": "...", "offer": "...", "quantity": 3, "priority": "High", "assigned_to": "Creative Team", "status": "Planned" } ],' . "\n";
-        $prompt .= '  "retention": [ { "campaign": "...", "campaign_type": "Scheduled Campaign", "trigger": "...", "rfm_segment": "Prospects", "objective": "First Purchase", "channel": "Email Campaign", "communication": "...", "status": "Planned" } ]' . "\n";
-        $prompt .= "}\n";
-
-        $systemPrompt = "You are Digifyce AI Media Buyer, specialized in creating hyper-personalized D2C growth POAs. Output only strict JSON without markdown formatting backticks.";
-
-        $data = null;
-        try {
-            $raw = callAI($prompt, $systemPrompt, 0.4);
-            $clean = trim(preg_replace('/^```json\s*|^```\s*|\s*```$/m', '', $raw));
-            $data = json_decode($clean, true);
-        } catch (Throwable $aiErr) {
-            $data = null;
-        }
-
-        // Fallback personalized data generator if AI fails or returns empty
-        if (!$data || !isset($data['overview'])) {
-            $p1 = $products[0] ?? 'Hero Product';
-            $p2 = $products[1] ?? 'Combo Pack';
-
-            $data = [
-                'overview' => [
-                    'executive_summary' => "Monthly Growth Plan for {$brand['name']} targeting ₹" . number_format($targetRevenue) . " revenue at " . number_format($targetRoas, 2) . "x ROAS. Strategy directly addresses bottlenecks: '{$bProblems}' by deploying fixes: '{$bFixes}'. Tone: {$bTone}.",
-                    'target_revenue' => "₹" . number_format($targetRevenue),
-                    'target_roas' => number_format($targetRoas, 2) . "x",
-                    'primary_kpi' => 'Blended ROAS',
-                    'milestones' => [
-                        "Scale Meta & Google ads to reach ₹" . number_format($targetBudget) . " spend target",
-                        "Execute priority fix: {$bFixes}",
-                        "Launch promo offer '{$bOffer}' to drive cold acquisition & AOV"
-                    ],
-                    'team' => [
-                        'Media Buyer' => $b['team_lead'] ?? ($user['name'] ?? 'Media Team'),
-                        'Copywriter' => 'Copywriting Team',
-                        'Designer' => 'Creative Team',
-                        'Shopify Developer' => 'Dev Team'
-                    ]
-                ],
-                'communication' => [
-                    [
-                        'product' => $p1,
-                        'priority' => 'High',
-                        'priority_reason' => 'Hero Product',
-                        'audience' => $bAudience,
-                        'pain_point' => $bPain,
-                        'desired_action' => 'Order Starter Pack with Offer',
-                        'value_prop' => "100% Quality {$brandCategory}",
-                        'claims' => 'Verified Quality / Verified Ingredients',
-                        'angle' => 'Problem–Solution',
-                        'status' => 'Planned'
-                    ],
-                    [
-                        'product' => $p2,
-                        'priority' => 'Medium',
-                        'priority_reason' => 'AOV & Bundle Booster',
-                        'audience' => 'Repeat & Bundle Buyers',
-                        'pain_point' => 'High individual product cost',
-                        'desired_action' => 'Upgrade to Combo Pack',
-                        'value_prop' => 'Best Value Bundle Offer',
-                        'claims' => 'Bundle Savings',
-                        'angle' => 'Price and Value',
-                        'status' => 'Planned'
-                    ]
-                ],
-                'competitors' => [
-                    [
-                        'competitor' => $bComp,
-                        'product' => 'Category Mix',
-                        'offer' => 'Standard Category Discount',
-                        'positioning' => 'Clean category positioning',
-                        'creative_angle' => 'UGC / Product Demo',
-                        'test_idea' => "Test 15-sec comparison reel highlighting {$brand['name']}'s unique benefit over {$bComp}"
-                    ]
-                ],
-                'website' => [
-                    [
-                        'page_area' => 'Product Page',
-                        'problem' => $bProblems,
-                        'required_change' => $bFixes,
-                        'kpi_to_improve' => 'Conversion Rate',
-                        'priority' => 'High',
-                        'assigned_to' => 'Shopify Developer',
-                        'status' => 'Planned'
-                    ]
-                ],
-                'creative' => [
-                    [
-                        'product' => $p1,
-                        'angle' => 'Problem–Solution',
-                        'content_style' => 'UGC / Product Demo',
-                        'hook_idea' => "Tired of {$bPain}? Try {$p1} with {$bOffer}!",
-                        'offer' => $bOffer,
-                        'quantity' => (int)($b['creative_qty'] ?? 4),
-                        'priority' => 'High',
-                        'assigned_to' => 'Creative Team',
-                        'status' => 'Planned'
-                    ]
-                ],
-                'retention' => [
-                    [
-                        'campaign' => 'Post-Purchase Welcome Sequence',
-                        'campaign_type' => 'Post-Purchase Flow',
-                        'trigger' => 'Order Delivered',
-                        'rfm_segment' => 'Prospects',
-                        'objective' => 'Second Purchase',
-                        'channel' => 'WhatsApp & Email',
-                        'communication' => "Usage guide + {$bOffer} for 2nd order within 14 days",
-                        'status' => 'Planned'
-                    ]
-                ]
-            ];
-        }
-
-        // Save to DB
-        $poaId = uuid4();
-        dbRun("INSERT INTO poa_generations (id, brand_id, brand_name, poa_month, overview_json, communication_json, competitors_json, website_json, creative_json, retention_json, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [$poaId, $brandId, $brand['name'], $month, json_encode($data['overview']), json_encode($data['communication']), json_encode($data['competitors']), json_encode($data['website']), json_encode($data['creative']), json_encode($data['retention']), $user['name'] ?? 'System']);
-
-        $results[] = [
-            'id'         => $poaId,
-            'brand_id'   => $brandId,
-            'brand_name' => $brand['name'],
-            'poa_month'  => $month,
-            'status'     => 'Generated'
-        ];
+    set_time_limit(240);
+    $p = poaRow($user, bodyGet('id')); $extra = json_decode($p['extra_json'] ?? '', true);
+    if (!$extra) json_err('This plan was made with the old version. Generate a new one.');
+    $tabs = poaTabs($extra['profile']); $want = array_values(array_intersect(array_merge(['overview'], array_keys($tabs)), (array)bodyGet('tabs', [])));
+    if (!$want) json_err('Nothing to write');
+    $in = $extra['inputs']; $prev = poaPrevMonth(substr($p['poa_month'], 0, 7));
+    $lastPlan = dbGet('SELECT * FROM poa_generations WHERE brand_id=? AND poa_month<? AND extra_json IS NOT NULL ORDER BY poa_month DESC,created_at DESC LIMIT 1', [$p['brand_id'], $p['poa_month']]);
+    $short = fn(?string $j, array $keys) => array_slice(array_map(fn($r) => array_filter(array_intersect_key($r, array_flip($keys)), fn($v) => $v !== '' && $v !== null), json_decode($j ?? '[]', true) ?: []), 0, 15);
+    $facts = array_filter([
+        'brand' => $p['brand_name'], 'month' => date('F Y', strtotime($p['poa_month'] . '-01')), 'profile' => array_filter(array_diff_key($extra['profile'], array_flip(['tabs', 'extra', 'colour']))),
+        'targets' => array_filter($in['targets']), 'budgets_in_rupees' => $in['budgets'], 'products' => array_map(fn($c) => array_filter(array_diff_key($c, ['status' => 1])), $extra['chosen']),
+        'month_goal' => $in['goal'], 'offer' => $in['offer'], 'discount_limit' => $in['discount_cap'], 'problems_seen' => $in['problems'], 'fixes_wanted' => $in['fixes'],
+        'competitors' => $in['competitors'] ?: $extra['profile']['competitors'], 'notes' => $in['notes'], 'team' => $in['team'],
+        'last_month_numbers' => ($b = poaBudgetMonth($p['brand_id'], $prev)) ? ['sales' => $b['sales'], 'ad_spend' => $b['spend'], 'roas' => $b['actual_roas']] : null,
+        'last_plan' => $lastPlan ? ['month' => $lastPlan['poa_month'], 'creative' => $short($lastPlan['creative_json'], ['product', 'angle', 'hook_idea', 'result', 'status']), 'retention' => $short($lastPlan['retention_json'], ['campaign', 'result'])] : null,
+        'messages_already_planned' => in_array('communication', $want, true) ? null : $short($p['communication_json'], ['product', 'persona', 'pain_point', 'value_prop', 'angle']),
+    ]);
+    $rewrite = [];
+    if (!empty(body()['rewrite'])) foreach ($want as $t) if ($t !== 'overview') $rewrite[$t] = json_decode($p[$t . '_json'], true) ?: [];
+    $d = poaAsk(($rewrite ? 'Rewrite: ' : 'Plan: ') . implode(', ', $want), POA_SYSTEM, poaPlanPrompt($facts, $want, $tabs, getPoaDropdowns($p['brand_id']), $in['creative_qty'], $rewrite), 2000 + 700 * max(3, count($extra['chosen'])) * count($want), $p['brand_id'], $p['id'], $who);
+    $new = [];
+    foreach ($want as $t) {
+        if (!array_key_exists($t, $d) || !is_array($d[$t])) json_err("The AI left out the $t part, so nothing was changed. Try again.", 422);
+        if ($t !== 'overview') $new[$t] = poaCleanRows($d[$t], $tabs[$t]['cols']);
     }
-
-    json_out(['ok' => true, 'results' => $results]);
+    $new = poaFlagAll($new, $extra, $p['brand_id'], $p['brand_name']);
+    // Other tabs may have been saved while the AI was writing, so read the plan again and change only these.
+    db()->beginTransaction();
+    $now = dbGet('SELECT overview_json,extra_json FROM poa_generations WHERE id=? FOR UPDATE', [$p['id']]);
+    $ex = json_decode($now['extra_json'], true); $ex['done'] = array_values(array_unique(array_merge($ex['done'], $want)));
+    foreach ($new as $t => $rows) dbRun("UPDATE poa_generations SET {$t}_json=? WHERE id=?", [json_encode($rows, JSON_UNESCAPED_UNICODE), $p['id']]);
+    if (in_array('overview', $want, true)) {
+        $ov = json_decode($now['overview_json'], true) ?: [];
+        $ov['executive_summary'] = poaStr($d['overview']['executive_summary'] ?? '', 4000);
+        $ov['milestones'] = array_values(array_filter(array_map(fn($m) => poaStr($m, 400), array_slice((array)($d['overview']['milestones'] ?? []), 0, 8)), 'strlen'));
+        dbRun('UPDATE poa_generations SET overview_json=? WHERE id=?', [json_encode($ov, JSON_UNESCAPED_UNICODE), $p['id']]);
+    }
+    dbRun('UPDATE poa_generations SET extra_json=? WHERE id=?', [json_encode($ex, JSON_UNESCAPED_UNICODE), $p['id']]);
+    db()->commit();
+    json_out(['ok' => true, 'poa' => poaOut(dbGet('SELECT * FROM poa_generations WHERE id=?', [$p['id']])), 'usage' => aiUsage()]);
 }
 
-// ── GET /api/poa.php?action=export_xlsx ───────────────────────────────────────
+if ($method === 'POST' && $action === 'save') {
+    $p = poaRow($user, bodyGet('id')); $extra = json_decode($p['extra_json'] ?? '', true) ?: null; $tabs = poaTabs($extra['profile'] ?? null);
+    $o = (array)bodyGet('overview', []); $ov = json_decode($p['overview_json'], true) ?: [];
+    $ov['executive_summary'] = poaStr($o['executive_summary'] ?? '', 4000);
+    $ov['milestones'] = array_values(array_filter(array_map(fn($m) => poaStr($m, 400), array_slice((array)($o['milestones'] ?? []), 0, 20)), 'strlen'));
+    $ov['team'] = []; foreach ((array)($o['team'] ?? []) as $k => $v) if (poaStr($v) !== '') $ov['team'][poaStr($k, 60)] = poaStr($v, 100);
+    $rows = []; $in = (array)bodyGet('rows', []);
+    foreach ($tabs as $t => $def) if (array_key_exists($t, $in)) $rows[$t] = poaCleanRows($in[$t], $def['cols']);
+    if ($extra) $rows = poaFlagAll($rows, $extra, $p['brand_id'], $p['brand_name']);
+    dbRun('UPDATE poa_generations SET overview_json=? WHERE id=?', [json_encode($ov, JSON_UNESCAPED_UNICODE), $p['id']]);
+    foreach ($rows as $t => $r) dbRun("UPDATE poa_generations SET {$t}_json=? WHERE id=?", [json_encode($r, JSON_UNESCAPED_UNICODE), $p['id']]);
+    json_out(['ok' => true, 'poa' => poaOut(dbGet('SELECT * FROM poa_generations WHERE id=?', [$p['id']]))]);
+}
+
+if ($method === 'POST' && $action === 'save_dropdowns') {
+    $brand = poaBrand($user, bodyGet('brand_id')); $cat = poaStr(bodyGet('category', ''), 100); $val = poaStr(bodyGet('value', ''), 255);
+    if (!isset($DEFAULT_DROPDOWNS[$cat]) || $val === '') json_err('Choose a list and enter the new option');
+    if (!in_array($val, getPoaDropdowns($brand['id'])[$cat], true)) dbRun('INSERT INTO poa_dropdown_lists (id,brand_id,list_category,item_value,is_active) VALUES (?,?,?,?,1)', [uuid4(), $brand['id'], $cat, $val]);
+    json_out(['ok' => true, 'dropdowns' => getPoaDropdowns($brand['id'])]);
+}
+
 if ($method === 'GET' && $action === 'export_xlsx') {
-    $id = $_GET['id'] ?? '';
-    if (!$id) json_err("POA ID required");
-
-    $poa = dbGet("SELECT * FROM poa_generations WHERE id = ?", [$id]);
-    if (!$poa) json_err("POA not found", 404);
-    poaNeedBrand($user, $poa['brand_id']);
-
-    $brandName = $poa['brand_name'];
-    $month     = $poa['poa_month'];
-    $overview  = json_decode($poa['overview_json']      ?: '{}', true);
-    $comm      = json_decode($poa['communication_json'] ?: '[]', true);
-    $comp      = json_decode($poa['competitors_json']   ?: '[]', true);
-    $web       = json_decode($poa['website_json']       ?: '[]', true);
-    $creat     = json_decode($poa['creative_json']      ?: '[]', true);
-    $ret       = json_decode($poa['retention_json']     ?: '[]', true);
-
-    $filename = "Media_Buyer_POA_" . preg_replace('/\s+/', '_', $brandName) . "_" . $month . ".xls";
-
-    header("Content-Type: application/vnd.ms-excel; charset=utf-8");
-    header("Content-Disposition: attachment; filename=\"$filename\"");
-    header("Cache-Control: max-age=0");
-
-    echo '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">';
-    echo '<head><meta http-equiv="Content-Type" content="text/html; charset=utf-8">';
-    echo '<style>
-        body { font-family: Calibri, Arial, sans-serif; }
-        table { border-collapse: collapse; width: 100%; margin-bottom: 30px; }
-        th { background-color: #0B192C; color: #FFFFFF; font-weight: bold; text-align: left; padding: 8px; border: 1px solid #1E293B; font-size: 11pt; }
-        td { padding: 6px; border: 1px solid #CBD5E1; font-size: 10pt; vertical-align: top; }
-        .title-hdr { background-color: #1E293B; color: #FFFFFF; font-size: 16pt; font-weight: bold; padding: 12px; text-align: center; }
-        .sec-hdr { background-color: #2B4EFF; color: #FFFFFF; font-size: 12pt; font-weight: bold; padding: 6px; }
-    </style></head><body>';
-
-    // SHEET 1: Overview
-    echo '<table>';
-    echo '<tr><td colspan="4" class="title-hdr">MONTHLY MEDIA BUYER PLAN OF ACTION — ' . htmlspecialchars($brandName) . ' (' . htmlspecialchars($month) . ')</td></tr>';
-    echo '<tr><td colspan="4" class="sec-hdr">EXECUTIVE SUMMARY</td></tr>';
-    echo '<tr><td colspan="4">' . nl2br(htmlspecialchars($overview['executive_summary'] ?? 'N/A')) . '</td></tr>';
-    echo '<tr><td class="sec-hdr">Target Revenue</td><td>' . htmlspecialchars($overview['target_revenue'] ?? 'N/A') . '</td><td class="sec-hdr">Target ROAS</td><td>' . htmlspecialchars($overview['target_roas'] ?? 'N/A') . '</td></tr>';
-    echo '</table>';
-
-    // SHEET 2: Communication
-    echo '<table>';
-    echo '<tr><th colspan="9" class="sec-hdr">COMMUNICATION & MESSAGING PLAN</th></tr>';
-    echo '<tr><th>Product</th><th>Priority</th><th>Audience</th><th>Pain Point</th><th>Desired Action</th><th>Value Prop</th><th>Key Claims</th><th>Angle</th><th>Status</th></tr>';
-    foreach ($comm as $r) {
-        echo '<tr>';
-        echo '<td>' . htmlspecialchars($r['product'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['priority'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['audience'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['pain_point'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['desired_action'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['value_prop'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['claims'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['angle'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['status'] ?? 'Planned') . '</td>';
-        echo '</tr>';
-    }
-    echo '</table>';
-
-    // SHEET 3: Creative Plan
-    echo '<table>';
-    echo '<tr><th colspan="8" class="sec-hdr">CREATIVE PRODUCTION QUEUE</th></tr>';
-    echo '<tr><th>Product</th><th>Creative Angle</th><th>Content Style</th><th>Hook / Idea</th><th>Offer</th><th>Qty</th><th>Assigned To</th><th>Status</th></tr>';
-    foreach ($creat as $r) {
-        echo '<tr>';
-        echo '<td>' . htmlspecialchars($r['product'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['angle'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['content_style'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['hook_idea'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['offer'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['quantity'] ?? 1) . '</td>';
-        echo '<td>' . htmlspecialchars($r['assigned_to'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['status'] ?? 'Planned') . '</td>';
-        echo '</tr>';
-    }
-    echo '</table>';
-
-    // SHEET 4: Website Changes
-    echo '<table>';
-    echo '<tr><th colspan="7" class="sec-hdr">WEBSITE & CRO TASK BACKLOG</th></tr>';
-    echo '<tr><th>Page / Area</th><th>Current Problem</th><th>Required Change</th><th>KPI to Improve</th><th>Priority</th><th>Assigned To</th><th>Status</th></tr>';
-    foreach ($web as $r) {
-        echo '<tr>';
-        echo '<td>' . htmlspecialchars($r['page_area'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['problem'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['required_change'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['kpi_to_improve'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['priority'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['assigned_to'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['status'] ?? 'Planned') . '</td>';
-        echo '</tr>';
-    }
-    echo '</table>';
-
-    // SHEET 5: Retention Plan
-    echo '<table>';
-    echo '<tr><th colspan="7" class="sec-hdr">RETENTION & CRM CAMPAIGNS</th></tr>';
-    echo '<tr><th>Campaign</th><th>Type</th><th>Trigger</th><th>RFM Segment</th><th>Channel</th><th>Communication</th><th>Status</th></tr>';
-    foreach ($ret as $r) {
-        echo '<tr>';
-        echo '<td>' . htmlspecialchars($r['campaign'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['campaign_type'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['trigger'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['rfm_segment'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['channel'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['communication'] ?? '') . '</td>';
-        echo '<td>' . htmlspecialchars($r['status'] ?? 'Planned') . '</td>';
-        echo '</tr>';
-    }
-    echo '</table>';
-
-    echo '</body></html>';
-    exit;
+    require_once __DIR__ . '/poa_xlsx.php';
+    $p = poaRow($user, $_GET['id'] ?? ''); $brand = poaBrand($user, $p['brand_id']); $o = poaOut($p); $extra = json_decode($p['extra_json'] ?? '', true) ?: [];
+    $bin = poaWorkbook($brand, $p['poa_month'], $o['overview'], $o['tabs'], $o['rows'], $extra, getPoaDropdowns($brand['id']));
+    header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    header('Content-Disposition: attachment; filename="POA_' . (preg_replace('/[^A-Za-z0-9]+/', '_', $brand['name']) ?: 'brand') . '_' . substr($p['poa_month'], 0, 7) . '.xlsx"');
+    header('Content-Length: ' . strlen($bin)); header('Cache-Control: no-store');
+    echo $bin; exit;
 }
 
-json_err("Action not found", 404);
+json_err('Action not found', 404);

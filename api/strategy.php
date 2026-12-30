@@ -224,7 +224,7 @@ if ($method === 'POST' && $action === 'generate') {
         
         $provider  = getSetting('ai_provider', 'anthropic');
         $modelKey  = $provider === 'openai' ? 'openai_model' : 'anthropic_model';
-        $modelDef  = $provider === 'openai' ? 'gpt-4o' : 'claude-3-5-sonnet-latest';
+        $modelDef  = $provider === 'openai' ? 'gpt-4o' : CLAUDE_DEFAULT_MODEL;
         $modelUsed = getSetting($modelKey, $modelDef);
 
         dbRun('INSERT INTO strategy_generations (id,brand_id,strategy_month,form_json,ai_json,flags_json,ai_provider,ai_model,generated_by,generated_by_role) VALUES (?,?,?,?,?,?,?,?,?,?)',

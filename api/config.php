@@ -75,9 +75,9 @@ function db(bool $forceReconnect = false): PDO {
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES   => false,
         ]);
-        // Self-healing migration for outdated default model names
+        // The Claude 3 models are retired: move a saved one to the current default
         try {
-            $pdo->exec("UPDATE settings SET value = 'claude-3-5-sonnet-latest' WHERE `key` = 'anthropic_model' AND value = 'claude-sonnet-4-6'");
+            $pdo->exec("UPDATE settings SET value = 'claude-opus-5-6' WHERE `key` = 'anthropic_model' AND value LIKE 'claude-3%'");
         } catch (Throwable $migrationErr) {}
 
         // Self-healing migration for pricing_logs table
@@ -236,6 +236,51 @@ function db(bool $forceReconnect = false): PDO {
               KEY `idx_poa_brand_month` (`brand_id`, `poa_month`),
               CONSTRAINT `fk_poa_brand` FOREIGN KEY (`brand_id`) REFERENCES `brands`(`id`) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+        } catch (Throwable $migrationErr) {}
+
+        // POA: brand profile, products with personas, monthly inputs and AI token log. extra_json on a
+        // POA keeps the inputs and profile it was built from; plans from before that have none.
+        try {
+            if (!$pdo->query("SHOW COLUMNS FROM `poa_generations` LIKE 'extra_json'")->fetchAll())
+                $pdo->exec("ALTER TABLE `poa_generations` ADD COLUMN `extra_json` LONGTEXT DEFAULT NULL");
+            $end = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `poa_brand_profiles` (
+              `brand_id` VARCHAR(36) NOT NULL PRIMARY KEY,
+              `profile_json` MEDIUMTEXT NOT NULL,
+              `status` VARCHAR(20) NOT NULL DEFAULT 'draft',
+              `updated_by` VARCHAR(255) NOT NULL DEFAULT '',
+              `updated_at` DATETIME NOT NULL DEFAULT NOW() ON UPDATE NOW(),
+              CONSTRAINT `fk_pbp_brand` FOREIGN KEY (`brand_id`) REFERENCES `brands`(`id`) ON DELETE CASCADE) $end");
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `poa_products` (
+              `id` VARCHAR(36) NOT NULL PRIMARY KEY,
+              `brand_id` VARCHAR(36) NOT NULL,
+              `name` VARCHAR(255) NOT NULL,
+              `details_json` MEDIUMTEXT NOT NULL,
+              `status` VARCHAR(20) NOT NULL DEFAULT 'draft',
+              `updated_by` VARCHAR(255) NOT NULL DEFAULT '',
+              `updated_at` DATETIME NOT NULL DEFAULT NOW() ON UPDATE NOW(),
+              KEY `idx_pop_brand` (`brand_id`),
+              CONSTRAINT `fk_pop_brand` FOREIGN KEY (`brand_id`) REFERENCES `brands`(`id`) ON DELETE CASCADE) $end");
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `poa_inputs` (
+              `brand_id` VARCHAR(36) NOT NULL,
+              `poa_month` CHAR(7) NOT NULL,
+              `inputs_json` MEDIUMTEXT NOT NULL,
+              `updated_by` VARCHAR(255) NOT NULL DEFAULT '',
+              `updated_at` DATETIME NOT NULL DEFAULT NOW() ON UPDATE NOW(),
+              PRIMARY KEY (`brand_id`, `poa_month`),
+              CONSTRAINT `fk_poi_brand` FOREIGN KEY (`brand_id`) REFERENCES `brands`(`id`) ON DELETE CASCADE) $end");
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `poa_ai_log` (
+              `id` INT AUTO_INCREMENT PRIMARY KEY,
+              `brand_id` VARCHAR(36) NOT NULL,
+              `poa_id` VARCHAR(36) DEFAULT NULL,
+              `task` VARCHAR(120) NOT NULL,
+              `model` VARCHAR(100) NOT NULL DEFAULT '',
+              `tokens_in` INT NOT NULL DEFAULT 0,
+              `tokens_out` INT NOT NULL DEFAULT 0,
+              `user_name` VARCHAR(255) NOT NULL DEFAULT '',
+              `created_at` DATETIME NOT NULL DEFAULT NOW(),
+              KEY `idx_pal_brand` (`brand_id`, `created_at`),
+              CONSTRAINT `fk_pal_brand` FOREIGN KEY (`brand_id`) REFERENCES `brands`(`id`) ON DELETE CASCADE) $end");
         } catch (Throwable $migrationErr) {}
 
         // Self-healing migration for poa_dropdown_lists table

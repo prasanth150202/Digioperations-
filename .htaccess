@@ -10,7 +10,7 @@ Options -MultiViews
 </IfModule>
 
 # ── Protect config files ─────────────────────────────────────
-<FilesMatch "^(config\.php|worklog_schema\.php|worklog_eval\.php|worklog_admin\.php|install\.sql|\.env)$">
+<FilesMatch "^(config\.php|worklog_schema\.php|worklog_eval\.php|worklog_admin\.php|poa_lib\.php|poa_xlsx\.php|install\.sql|\.env)$">
   Order Allow,Deny
   Deny from all
 </FilesMatch>

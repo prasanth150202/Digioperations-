@@ -145,7 +145,7 @@ SET FOREIGN_KEY_CHECKS = 1;
 -- ── Default settings ─────────────────────────────────────────
 INSERT IGNORE INTO `settings` (`key`, `value`, `updated_by`) VALUES
   ('ai_provider',      'anthropic',          'system'),
-  ('anthropic_model',  'claude-3-5-sonnet-latest',  'system'),
+  ('anthropic_model',  'claude-opus-5-6',  'system'),
   ('openai_model',     'gpt-4o',             'system'),
   ('anthropic_api_key','',                   'system'),
   ('openai_api_key',   '',                   'system');
