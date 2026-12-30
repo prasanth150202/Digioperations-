@@ -300,6 +300,7 @@ if ($method === 'POST' && $action === 'generate') {
         $sets = []; foreach (json_decode($p['creative_json'], true) ?: [] as $r) $sets[$r['product'] . '|' . $r['angle']][] = $r;
         $sets = array_values($sets); $at = max(1, min((int)bodyGet('angle', 1), $in['angles'], count($sets) + 1));
         if ($rewrite) $rewrite = isset($sets[$at - 1]) ? ['creative' => $sets[$at - 1]] : [];
+        $facts['product_for_this_angle'] = $sets[$at - 1][0]['product'] ?? $extra['chosen'][($at - 1) % count($extra['chosen'])]['name'];
         $facts['angles_already_written'] = array_map(fn($x) => ['product' => $x[0]['product'], 'angle' => $x[0]['angle'], 'hooks' => array_column($x, 'hook')], array_values(array_diff_key($sets, [$at - 1 => 1])));
     } elseif (in_array('creative', $want, true)) json_err('Creative is written on its own');
     $d = poaAsk(($rewrite ? 'Rewrite: ' : 'Plan: ') . implode(', ', $want), POA_SYSTEM, poaPlanPrompt($facts, $want, $tabs, getPoaDropdowns($p['brand_id']), $at, $in['budgets'], $rewrite), $at ? 7000 : 2000 + 700 * max(3, count($extra['chosen'])) * count($want), $p['brand_id'], $p['id'], $who);
@@ -311,6 +312,12 @@ if ($method === 'POST' && $action === 'generate') {
     if ($at) {
         if (count($new['creative']) < 6) json_err('The AI left out some of the scripts, so nothing was changed. Try again.', 422);
         $new['creative'] = array_map(fn($r) => ['product' => $new['creative'][0]['product'], 'angle' => $new['creative'][0]['angle']] + $r, array_slice($new['creative'], 0, 6));
+        $frames = array_merge(array_keys(POA_VIDEO_FRAMES), array_keys(POA_IMAGE_FRAMES));
+        foreach ($new['creative'] as $i => &$r) {
+            $r['type'] = POA_PIECES[$i]; $r['product'] = $facts['product_for_this_angle']; $r['hook'] = preg_replace('/^\s*\d+\s*(?:-|–|to)\s*\d+\s*s\s*:\s*/i', '', $r['hook']);
+            foreach ($frames as $f) if (strcasecmp($f, trim($r['framework'])) === 0) $r['framework'] = $f;
+        }
+        unset($r);
         $sets[$at - 1] = $new['creative']; $new['creative'] = array_merge(...$sets);
     }
     $new = poaFlagAll($new, $extra, $p['brand_id'], $p['brand_name']);

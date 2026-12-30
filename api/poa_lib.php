@@ -281,7 +281,7 @@ function poaCopyFaults(array $r, ?string $known): array {
         if (preg_match_all($t, $r['idea']) < 4) $why[] = 'The picture for each part of the script is missing';
     }
     // A price in an ad must be a price we know.
-    if ($known !== null && preg_match_all('/₹\s*[\d,]+/u', $hook . ' ' . $script, $m) && ($bad = poaUnknownNumbers(implode(' ', $m[0]), $known))) $why[] = 'Price is not in our data: ₹' . implode(', ₹', array_slice($bad, 0, 2));
+    if ($known !== null && preg_match_all('/(?:₹|\brs\.?)\s*[\d,]+/iu', $hook . ' ' . $script, $m) && ($bad = poaUnknownNumbers(implode(' ', $m[0]), $known))) $why[] = 'Price is not in our data: ₹' . implode(', ₹', array_slice($bad, 0, 2));
     return $why;
 }
 function poaFlag(string $tab, array $rows, array $names, array $productNames, array $others, ?string $known = null): array {
@@ -315,9 +315,24 @@ function poaFlag(string $tab, array $rows, array $names, array $productNames, ar
 }
 
 // ── AI ───────────────────────────────────────────────────────
+const POA_WRITER = 'gpt-6.2-sol';
+/** Plans and scripts need a better writer than the tool's general OpenAI model. Falls back to that one when this key cannot use it. */
+function poaWriter(string $system, string $prompt, int $maxTokens, string $effort): string {
+    $key = getSetting('openai_api_key') ?: (defined('OPENAI_API_KEY') ? OPENAI_API_KEY : '');
+    if (getSetting('ai_provider', 'anthropic') !== 'openai' || !$key) return callAI($system, $prompt, $maxTokens);
+    try {   // thinking counts towards the limit, so leave room for it
+        [$j] = pdHttp('https://api.openai.com/v1/responses', ['model' => POA_WRITER, 'instructions' => $system, 'input' => $prompt, 'reasoning' => ['effort' => $effort], 'max_output_tokens' => $maxTokens + 20000], ['Authorization: Bearer ' . $key], 95);
+    } catch (Throwable $e) {
+        if (!preg_match('/HTTP 40[034]/', $e->getMessage())) throw $e;
+        return callAI($system, $prompt, $maxTokens);
+    }
+    aiUsage(['provider' => 'openai', 'model' => POA_WRITER, 'in' => (int)($j['usage']['input_tokens'] ?? 0), 'out' => (int)($j['usage']['output_tokens'] ?? 0), 'stop' => ($j['status'] ?? '') === 'incomplete' ? 'max_tokens' : 'stop']);
+    $t = ''; foreach ($j['output'] ?? [] as $o) foreach ($o['content'] ?? [] as $c) $t .= $c['text'] ?? '';
+    return $t;
+}
 /** Ask for JSON, log the tokens, and fail loudly: a plan is never filled with sample text. */
 function poaAsk(string $task, string $system, string $prompt, int $maxTokens, string $brandId, ?string $poaId, string $user): array {
-    try { $text = callAI($system, $prompt, $maxTokens); }
+    try { $text = poaWriter($system, $prompt, $maxTokens, str_contains($task, 'creative') ? 'medium' : 'low'); }
     catch (Throwable $e) { json_err('The AI did not answer, so nothing was changed. ' . $e->getMessage(), 422); }
     $u = aiUsage();
     dbRun('INSERT INTO poa_ai_log (brand_id,poa_id,task,model,tokens_in,tokens_out,user_name) VALUES (?,?,?,?,?,?,?)',
@@ -379,7 +394,7 @@ function poaPlanPrompt(array $facts, array $want, array $tabs, array $dropdowns,
     if (in_array('communication', $want, true)) $rules[] = 'communication: first exactly 1 row with item Brand: what is true of the whole brand, for everyone. Then for each product, 2 or 3 rows of its own, in this order: ' . implode('; ', $names) . '. Each row is a different buyer worry about that product. A product row must not fit another product or repeat the Brand row.';
     if (in_array('creative', $want, true)) {
         $show = fn(array $f) => implode('; ', array_map(fn($k, $v) => "\"$k\" ($v)", array_keys($f), $f));
-        $rules[] = "creative: write exactly 1 angle, number $angles of this month. An angle is one reason to buy, not a format. Choose it from what buyers doubt or complain about, from the best ads in the data, and from the product's role. " . (empty($facts['angles_already_written']) ? '' : 'It must be a clearly different reason from facts.angles_already_written, and use a product that has no angle yet when there is one. ') . 'Keep product and angle word for word the same in all rows.';
+        $rules[] = "creative: write exactly 1 angle, number $angles of this month. An angle is one reason to buy, not a format. Choose it from what buyers doubt or complain about, from the best ads in the data, and from the product's role. " . (empty($facts['angles_already_written']) ? '' : 'It must be a clearly different reason from facts.angles_already_written. ') . 'The product is "' . ($facts['product_for_this_angle'] ?? '') . '". Keep product and angle word for word the same in all rows. Name the angle in 2 to 5 words a client understands.';
         $rules[] = 'creative: exactly 6 rows in this order, one for each type: ' . implode(', ', POA_PIECES) . '. Before writing, decide who she is, where she is when she sees the ad, what she uses today, and the one doubt that stops her. All six rows answer that person, each from another side.';
         $rules[] = 'UGC, Influencer and Brand shoot are complete video scripts that can be shot tomorrow. Video frameworks, use a different one in each of the three: ' . $show(POA_VIDEO_FRAMES) . '.';
         $rules[] = 'Video script: 5 to 7 lines, each on a new line that starts with its seconds, such as "0-3s: ". The first line is the hook, word for word. Write only what is said, as people speak, at most 2 words for each second. UGC 25 to 30 seconds, Influencer 30 to 40, Brand shoot 15 to 20. One line must show proof that a camera can see. The last line says exactly what to do, with the real pack and price from the facts.';
@@ -387,6 +402,8 @@ function poaPlanPrompt(array $facts, array $want, array $tabs, array $dropdowns,
         $rules[] = 'UGC sounds like a mother or user talking to a friend. Influencer sounds like one creator showing her own day. A creator says only what she has really done with the product; never write a result, saving or number for her that is not in the facts.';
         $rules[] = 'Image 1, 2 and 3 are finished images with very few words. hook is the headline, 3 to 7 words. script has exactly two lines: "Small line: " with at most 8 words, and "Button: " with 2 or 3 words. Nothing else goes on the image. Image frameworks, a different one each: ' . $show(POA_IMAGE_FRAMES) . '.';
         $rules[] = 'Image idea: one picture that makes the point even with the words covered: subject, place, light, and where the headline sits. One subject only.';
+        $rules[] = 'A pack price is paid once: never call it monthly, weekly or a saving. Write prices with ₹ and only for a pack whose price is in the facts. hook never contains seconds.';
+        $rules[] = 'Before you answer, read every line aloud as a native speaker from that state would say it to a sister or neighbour. Replace any word that is wrong, translated or not used at home. Everyday English words that people really mix in, such as diaper, packet and button, are fine. When you are not sure of a word, choose a simpler sentence.';
         $rules[] = 'Weak, for a steel lunch box: "Discover hassle-free lunches with our premium box". Strong: "Sambar reached school. The bag stayed dry." Write to the strong level, for this product, and do not copy the example.';
         $rules[] = "Use only these languages: $lang. Most videos in the language of the state that orders most. Write hook, script and on-screen words in that row's language, in English letters, as it is spoken at home, not translated from English. Keep idea in English.";
         
