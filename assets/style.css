@@ -622,3 +622,12 @@ select{cursor:pointer}
 .mo-section>summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--dark)}
 .mo-section>summary span{display:block;font-size:11.5px;font-weight:400;color:var(--mid);margin:3px 0 0 16px}
 @media (max-width:760px){.mo-kpis{grid-template-columns:repeat(2,1fr)}}
+
+/* Reconnect box (connect.js) */
+.conn-btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+#conn-bar{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2050;display:flex;gap:14px;align-items:center;background:#fff;color:var(--dark);border:1px solid var(--border);border-left:4px solid var(--red);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:12px 14px 12px 18px;font-size:14px;font-weight:500;max-width:calc(100vw - 24px)}
+#conn-bar .conn-btns{margin:0}
+.conn-x{border:0;background:none;color:var(--mid);font-size:15px;cursor:pointer;width:32px;height:32px;border-radius:8px}
+#conn-body p{font-size:14px;line-height:1.5;margin-bottom:14px;color:var(--body)}
+#conn-body .conn-err{color:var(--red);margin:0}
+.conn-acts{display:flex;gap:10px;justify-content:flex-end;margin-top:14px}

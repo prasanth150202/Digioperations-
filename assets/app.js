@@ -86,7 +86,7 @@ async function api(methodOrUrl, urlOrBody, body) {
     // Say what actually went wrong: a JSON error from our API, or the host's own error page.
     const raw = await r.text().catch(() => '');
     let t = null; try { t = JSON.parse(raw); } catch (e) {}
-    if (t && t.error) throw new Error(t.error);
+    if (t && t.error) { connNotice(t.error, finalUrl); throw new Error(t.error); }
     const why = {
       500: 'the server hit an error (500)',
       502: 'the server did not answer in time (502)',
@@ -103,7 +103,9 @@ async function api(methodOrUrl, urlOrBody, body) {
   try {
     text = await r.text();
     if (!text) return null;
-    return JSON.parse(text);
+    const ok = JSON.parse(text);
+    if (ok && ok.ai_error) connNotice(ok.ai_error, finalUrl);
+    return ok;
   } catch (err) {
     console.error('JSON Parse Error. Raw response:', text);
     throw new Error('Server returned invalid data format. Check console for details.');
@@ -3318,13 +3320,14 @@ function renderBgtFill(data) {
   const names = (sy.sources || []).map(x => ({ shopify: 'Shopify', meta: 'Meta', google: 'Google Ads' }[x])), store = (sy.sources || []).includes('shopify') || s.fromStore;
   const when = sy.done_at ? new Date(sy.done_at.replace(' ', 'T') + 'Z').toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
   el.innerHTML = `<div style="flex:1;min-width:240px">
-      <div>${names.length ? `Filled automatically up to yesterday from ${names.join(', ').replace(/, ([^,]*)$/, ' and $1')}.${when ? ` Last updated ${when}.` : ''}` : 'This brand has no connections, so its numbers are typed in. Add them under Admin, Brands, Connections.'} <b class="bgt-fill" style="color:var(--blue)"></b></div>
+      <div>${names.length ? `Filled automatically up to yesterday from ${names.join(', ').replace(/, ([^,]*)$/, ' and $1')}.${when ? ` Last updated ${when}.` : ''}` : 'This brand has no connections, so its numbers are typed in.'} <b class="bgt-fill" style="color:var(--blue)"></b></div>
       ${store ? '<div style="color:var(--mid);margin-top:2px">Total sales is Shopify gross sales plus marketplaces. Meta and Google sales are what each platform claims, so they are shown but not added.</div>' : ''}
       ${s.daysWithoutGross ? `<div style="color:var(--mid);margin-top:2px">${s.daysWithoutGross} day${s.daysWithoutGross > 1 ? 's' : ''} still use${s.daysWithoutGross > 1 ? '' : 's'} Shopify total sales, because gross sales has not been pulled for ${s.daysWithoutGross > 1 ? 'them' : 'it'}.</div>` : ''}
-      ${sy.note ? `<div style="color:var(--red);margin-top:2px">${escapeHtml(sy.note)}</div>` : ''}</div>
+      ${sy.note ? `<div style="color:var(--red);margin-top:2px">${escapeHtml(sy.note)}</div>` : ''}${connButtons(names.length ? sy.note || '' : 'no Shopify or Meta connection', data.month.slug)}</div>
     ${names.length ? `<button class="btn sm" id="bgt-refresh-btn">Refresh</button>` : ''}`;
   const reload = () => { if (bgtState.currentMonth && bgtState.currentMonth.id === id) bgtLoadMonth(id); }, btn = document.getElementById('bgt-refresh-btn');
   if (btn) btn.onclick = async () => { btn.disabled = true; btn.textContent = 'Refreshing…'; const n = await budgetFill(reload, id, true); if (!n) { btn.disabled = false; btn.textContent = 'Refresh'; showToast('Nothing new to pull yet. Try again in a minute.'); } };
+  connRetry(async () => { await budgetFill(reload, id, true); reload(); });
   if (names.length) budgetFill(reload, id);
 }
 
@@ -5338,7 +5341,10 @@ function setWeeklyPullStatus(kind, html, prefix = 'wk') {
   el.style.display = html ? 'block' : 'none';
   el.style.background = bg;
   el.style.color = fg;
-  el.innerHTML = html || '';
+  // A connection that stopped working gets its button here, and pulling starts again once it is fixed.
+  const fix = kind === 'info' ? '' : connButtons(html || '');
+  el.innerHTML = (html || '') + fix;
+  if (fix) connRetry(prefix === 'mo' ? pullMonthlyFromApis : pullWeeklyFromApis);
 }
 
 // Write pulled channel totals into one side of the grid, adding rows for channels not listed yet.
@@ -6234,7 +6240,7 @@ function startDeepCrawl(){
           const sEl=document.getElementById('c-feed-stats');if(sEl)sEl.style.display='grid';
           appendLog('Research complete!','#10B981');setProgress(100);
           setTimeout(()=>{renderScorecard();goToPhase(2);},800);
-        }else if(event==='error'){appendLog(''+(payload.message||'Error'),'#ef4444');if(startBtn){startBtn.disabled=false;startBtn.textContent='Start Intelligence Crawl';}}
+        }else if(event==='error'){connNotice(payload.message);appendLog(''+(payload.message||'Error'),'#ef4444');if(startBtn){startBtn.disabled=false;startBtn.textContent='Start Intelligence Crawl';}}
       }
     }
   }).catch(err=>{appendLog('Connection error: '+err.message,'#ef4444');if(startBtn){startBtn.disabled=false;startBtn.textContent='Start Intelligence Crawl';}});
@@ -7252,10 +7258,11 @@ async function triggerShopifyCatalogSync() {
       showToast(`Successfully synced ${r.count} products from Shopify!`, 'success');
       if (typeof loadProducts === 'function') loadProducts();
     } else {
-      alert(r?.error || 'Failed to sync Shopify catalog.');
+      showToast(r?.error || 'Could not bring in the Shopify products.', 'error');
     }
   } catch(e) {
-    alert('Catalog sync failed: ' + e.message);
+    showToast('Could not bring in the products: ' + e.message, 'error');
+    connRetry(triggerShopifyCatalogSync);
   } finally {
     btn.disabled = false;
     btn.textContent = 'Sync Shopify Catalog';

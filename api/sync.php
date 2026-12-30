@@ -357,7 +357,7 @@ $gAccessToken = getGoogleAccessToken();
 $syncWarnings = [];
 if ($shopifyTokenError !== '') $syncWarnings[] = 'Shopify was not pulled: ' . $shopifyTokenError;
 if (!$gAccessToken && (!empty($int['google_ads_enabled']) || !empty($int['ga4_property_id']) || !empty($int['gsc_site_url']))) {
-    $syncWarnings[] = 'Google Ads / GA4 / Search Console data was not pulled: the shared Google account is not connected (or its access has expired). This is a separate, org-wide connection from the per-brand integration fields — ask a superadmin to reconnect it under Admin → Google Global Keys.';
+    $syncWarnings[] = 'Google Ads / GA4 / Search Console data was not pulled: the shared Google account is not connected (or its access has expired).';
 }
 
 // Which sources this brand can actually be pulled from. Without this a brand with nothing
@@ -371,7 +371,7 @@ $connected = [
     'gsc'        => !empty($int['gsc_site_url']) && (bool)$gAccessToken,
 ];
 if (!$connected['shopify'] && !$connected['meta'] && !$connected['google_ads']) {
-    $syncWarnings[] = "{$brand['name']} has no Shopify, Meta or Google Ads connection set up, so there was nothing to pull. Add them under Admin → Brands → Connections.";
+    $syncWarnings[] = "{$brand['name']} has no Shopify, Meta or Google Ads connection set up, so there was nothing to pull.";
 }
 
 // Create datetime periods array

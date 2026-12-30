@@ -71,7 +71,7 @@ const POA_PROFILE = [
     'customers'     => ['Customers', 'Who buys, who uses it, where they live', true],
     'objections'    => ['Why people hesitate', 'Real doubts before buying', true],
     'usps'          => ['What is different', 'Facts a competitor cannot also say', true],
-    'proof'         => ['Proof we can use', 'Certificates, reviews, tests, numbers', false],
+    'proof'         => ['Proof we can show customers', 'Certificates, reviews and product tests. Never sales or ROAS figures', false],
     'tone'          => ['Tone and language', 'How the brand speaks, and in which languages', true],
     'avoid_words'   => ['Words and claims to avoid', 'Legal limits, and words the founder dislikes', false],
     'creator_fit'   => ['Creators who fit', 'The kind of person who should talk about this product', false],
@@ -83,7 +83,7 @@ const POA_ROLES = ['Scale', 'Test', 'Maintain', 'Skip'];
 const POA_PLACEHOLDER = '/^\s*(new product|hero product.*|bestseller combo.*|trial pack c?|product( [a-z0-9])?|untitled)\s*$/i';
 // Wording that fits any brand. A row using it is flagged for rewriting.
 const POA_GENERIC = ['hero product', 'premium quality', 'high quality', 'high-quality', 'best quality', '100% quality', 'best in class', 'best-in-class', 'world class', 'world-class',
-    'elevate your', 'unlock the', 'take your', 'game changer', 'game-changer', 'look no further', 'something for everyone', 'one stop', 'one-stop', 'target audience', 'target segment',
+    'elevate your', 'unlock the', 'take your', 'game changer', 'game-changer', 'look no further', 'something for everyone', 'one stop', 'one-stop', 'target audience', 'target segment', 'ultimate choice', 'the ultimate', 'perfect for your', 'top-quality', 'see the difference', 'tips and tricks',
     'your brand', 'our product', 'quality product', 'quality products', 'value for money', 'customer satisfaction'];
 
 function poaStr(mixed $v, int $max = 2000): string {
@@ -95,7 +95,7 @@ function poaWords(mixed $v, int $max = 12): array {
     $a = is_array($v) ? $v : preg_split('/[,\n]+/', (string)$v);
     return array_slice(array_values(array_unique(array_filter(array_map(fn($x) => poaStr($x, 60), $a), 'strlen'))), 0, $max);
 }
-function poaRealName(string $n): bool { return (bool)preg_match('/\p{L}{2}/u', $n) && !preg_match(POA_PLACEHOLDER, $n); }
+function poaRealName(string $n): bool { return (bool)preg_match('/\p{L}{2}/u', $n) && !preg_match(POA_PLACEHOLDER, $n) && !preg_match('/\(copy\)/i', $n); }
 
 function poaCleanProfile(array $in): array {
     $p = [];
@@ -270,18 +270,20 @@ function poaProfilePrompt(array $facts): string {
     return poaFacts($facts) . "Draft this brand's profile. The team will check it before use.\n"
         . "Set a tab to false only when it does not suit this brand, for example retention for a product bought once.\n"
         . "In extra, add up to 3 column headings per tab that only this category needs, such as baby's age for cloth diapers or skin type for a face wash. Leave a list empty when nothing special is needed.\n"
+        . "proof is what a customer may see in an ad: certificates, reviews, product tests. Sales, ad spend and ROAS are private agency numbers: never put them in proof or usps.\n"
         . "Where the facts do not say, write \"Ask the client: \" and the question.\n\nReturn:\n" . json_encode($shape, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
 }
 
 function poaPersonaPrompt(array $facts): string {
     return poaFacts($facts) . "For each product in products_to_draft, write 1 to 3 buyer personas. Different products need different pain points and value propositions; add a second persona only when that buyer has a different reason to buy.\n"
-        . "proof must come from the facts. If there is none, write \"Needs proof: \" and what to collect.\n\nReturn:\n"
+        . "proof must come from the facts and be something a customer may see; never use sales, ad spend or ROAS. If there is none, write \"Needs proof: \" and what to collect.\n\nReturn:\n"
         . json_encode(['products' => [['name' => 'exact product name', 'personas' => [['name' => 'short label', 'who' => '', 'pain' => '', 'value' => '', 'objection' => '', 'proof' => '', 'angle' => '']]]]], JSON_PRETTY_PRINT);
 }
 
 /** $want: tabs to write, may include 'overview'. $rewrite: tab => current rows with their flags. */
 function poaPlanPrompt(array $facts, array $want, array $tabs, array $dropdowns, int $creativeQty, array $rewrite = []): string {
-    $shape = []; $rules = [];
+    $shape = []; $rules = []; $pairs = [];
+    foreach ($facts['products'] ?? [] as $x) foreach ($x['personas'] ?? [] as $q) $pairs[] = $x['name'] . ' + ' . $q['name'];
     foreach ($want as $t) {
         if ($t === 'overview') {
             $shape['overview'] = ['executive_summary' => '4 to 6 sentences: the month\'s focus, why these products, how the budget is split and the main risk', 'milestones' => ['Week 1: ...', 'Week 2: ...', 'Week 3: ...', 'Week 4: ...']];
@@ -295,12 +297,13 @@ function poaPlanPrompt(array $facts, array $want, array $tabs, array $dropdowns,
         $row['basis'] = 'the exact brand fact, product detail or past result behind this row';
         $shape[$t] = [$row];
     }
-    if (in_array('communication', $want, true)) $rules[] = 'communication: one row for each chosen product and persona pair. Keep the persona\'s own pain point and value proposition; do not reuse one across products.';
-    if (in_array('creative', $want, true)) $rules[] = 'creative: ' . ($creativeQty ? "quantity must add up to $creativeQty pieces. " : '') . 'Give Scale products variations of what already works, and Test products clearly different angles. Write hooks as the customer would say them.';
+    if (in_array('communication', $want, true)) $rules[] = 'communication: exactly ' . count($pairs) . ' rows, one for each of these product and persona pairs: ' . implode('; ', $pairs) . '. Keep the persona\'s own pain point and value proposition; do not reuse one across products.';
+    if (in_array('creative', $want, true)) $rules[] = 'creative: ' . ($creativeQty ? "quantity must add up to $creativeQty pieces. " : '') . 'Give Scale products variations of what already works, and Test products clearly different angles. Use every persona at least once. In hook_idea write three parts: "Hook: " the first line exactly as this customer would say it aloud; "Show: " what the camera shows first and next, using this product\'s real parts; "Proof: " the review or product fact shown. Every hook names a real moment, a real part of the product or a real doubt.';
     if (in_array('competitors', $want, true)) $rules[] = 'competitors: only the competitors named in the facts, otherwise an empty list. Leave offer empty unless the facts state it.';
     if (in_array('website', $want, true)) $rules[] = 'website: work from the problems and evidence in the facts. For anything not proven, start problem with "Check: ".';
-    if (in_array('retention', $want, true)) $rules[] = 'retention: time each campaign to this brand\'s buying cycle and use only its channels.';
+    if (in_array('retention', $want, true)) $rules[] = 'retention: time each campaign to this brand\'s buying cycle and use only its channels. The message must agree with how the product works, for example do not sell a new size of a product that adjusts. Write the real first line of the message, not a description of it.';
     $rules[] = 'Do not repeat last month\'s hooks or anything listed as not working. Carry forward what had a good result.';
+    $rules[] = 'basis states the product fact, review or result itself. Never mention the names of fields in the facts, or that something was wanted or requested.';
     $rules[] = 'Respect the discount limit, the words to avoid and each product\'s role.';
     $p = poaFacts($facts) . "Write these parts of the plan: " . implode(', ', $want) . ".\n- " . implode("\n- ", $rules) . "\n";
     if ($rewrite) $p .= "\nThese rows are being replaced. Fix the problem named in _flag and keep what is specific:\n" . json_encode($rewrite, JSON_UNESCAPED_UNICODE) . "\n";

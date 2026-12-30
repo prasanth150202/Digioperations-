@@ -192,7 +192,7 @@ function shopifyTokenErrorText(int $code, array $r, string $sub): string {
         'app_not_installed' => 'The app is not installed on this store yet. In the Dev Dashboard, open the app and install it on ' . $sub . '.myshopify.com.',
         'invalid_client' => 'The client ID or client secret is wrong. Copy both again from the app\'s Settings page in the Dev Dashboard.',
         'invalid_subject_token' => 'Shopify did not accept the saved access token for conversion. It must be a shpat_ token issued by the app whose client ID and secret are saved.',
-        'invalid_request' => 'Shopify rejected the request (the code or refresh token is no longer valid). Click "Connect store" again.',
+        'invalid_request' => 'Shopify rejected the request (the code or refresh token is no longer valid). Shopify needs to be connected again.',
         default => '',
     };
     if ($code === 404 && $err === '') $hint = "No Shopify store answered at {$sub}.myshopify.com. Check the store subdomain.";
@@ -238,9 +238,9 @@ function shopifyAccessToken(string $brandId): array {
             if ($id === '' || $secret === '') {
                 $res = ['error' => 'Save the app\'s client ID and client secret first.'];
             } elseif (!$row || empty($row['refresh_token'])) {
-                $res = ['error' => 'This store is not connected yet. Open the brand\'s Shopify settings and click "Connect store" (or send the brand the install link).'];
+                $res = ['error' => 'This store is not connected yet. Reconnect Shopify, or send the brand the install link.'];
             } elseif ($row['shop'] !== $sub || $row['client_id'] !== $id) {
-                $res = ['error' => 'The store or client ID was changed after the store was connected. Click "Connect store" again.'];
+                $res = ['error' => 'The store or client ID was changed after the store was connected, so Shopify is not connected now.'];
             } else {
                 $r = shopifyRefresh($sub, $id, $secret, (string)$row['refresh_token']);
                 if (isset($r['error'])) {

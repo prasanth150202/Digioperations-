@@ -135,7 +135,7 @@ if ($method === 'POST' && $action === 'sync_shopify') {
     if (!empty($t['error'])) json_err('Shopify: ' . $t['error']);
     
     if (empty($sub) || empty($tok)) {
-        json_err('Shopify credentials are not configured for this brand under Integrations settings.');
+        json_err('Shopify is not connected for this brand.');
     }
     
     $ch = curl_init("https://{$sub}.myshopify.com/admin/api/2025-01/products.json?limit=250");
@@ -146,7 +146,7 @@ if ($method === 'POST' && $action === 'sync_shopify') {
     curl_close($ch);
     
     if ($status !== 200) {
-        json_err('Shopify API returned error code ' . $status . ': ' . $resp);
+        json_err('Shopify refused the product list (HTTP ' . $status . '). ' . mb_substr(is_string($e = json_decode((string)$resp, true)['errors'] ?? '') ? $e : '', 0, 160));
     }
     
     $data = json_decode($resp, true);
