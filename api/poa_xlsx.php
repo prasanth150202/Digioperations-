@@ -183,38 +183,20 @@ function poaWorkbook(array $brand, string $month, array $overview, array $tabs, 
         return $v ? $x->addList(ucfirst(str_replace('_', ' ', $type)), $v) : null;
     };
 
-    // Creator sheets first in memory: the overview's "used" column reads their totals.
+    $names = array_values(array_unique(array_filter(array_map(fn($r) => trim(preg_split('/[:(]/', (string)($r['angle'] ?? ''))[0], ' "“”'), $rows['creative'] ?? []))));
     $creator = []; $sum = [];
     foreach (['ugc' => 'UGC', 'influencer' => 'Influencer'] as $t => $name) {
         if (!$in || !($profile['tabs'][$t] ?? true)) continue;
-        $groups = POA_CREATOR_GROUPS[$t];
-        if (!empty($profile['extra'][$t])) $groups['For this brand'] = array_map(fn($h) => [$h, 'text'], $profile['extra'][$t]);
-        $groups += POA_CREATOR_COMMON + ($t === 'influencer' ? POA_INFLUENCER_RESULT : []);
-        $first = 5; $last = 64; $r = [3 => [], 4 => []]; $o = ['widths' => [], 'merges' => [], 'validations' => [], 'heights' => [1 => 34, 4 => 30], 'logo' => $hasLogo]; $c = 0; $at = [];
-        foreach ($groups as $g => $heads) {
-            $client = str_ends_with($g, '*'); $from = $c;
-            foreach ($heads as [$h, $type]) {
-                $r[3][$c] = [$c === $from ? rtrim($g, '*') : '', $client ? 'cgroup' : 'group'];
-                $r[4][$c] = [$h, $client ? 'client' : 'head'];
-                $o['widths'][] = in_array($h, ['Delivery address', 'Content link', 'Profile link'], true) ? 28 : 16;
-                $at[$h] = $col($c);
-                if ($l = $listOf($type)) $o['validations'][] = [$col($c) . "$first:" . $col($c) . $last, $l];
-                for ($i = $first; $i <= $last; $i++) {
-                    $st = $type === 'date' ? ($client ? 'fdate' : 'date') : ($type === 'money' || $type === 'total' ? 'money' : ($client ? 'fill' : 'cell'));
-                    $v = '';
-                    if ($type === 'total') { $a = $at['Fee']; $b = $at['Shipping cost']; $v = ['f' => "IF(COUNT($a$i:$b$i)=0,\"\",SUM($a$i:$b$i))"]; }
-                    $r[$i][$c] = [$v, $st];
-                }
-                $c++;
-            }
-            if ($c - $from > 1) $o['merges'][] = $col($from) . '3:' . $col($c - 1) . '3';
+        $first = 5; $last = 34; $r = []; $o = ['widths' => [], 'validations' => [], 'heights' => [1 => 34, 4 => 22], 'logo' => $hasLogo, 'freeze' => 'B5'];
+        foreach (POA_CREATOR[$t] as $c => [$h, $type]) {
+            $client = str_ends_with($h, '*'); $r[4][$c] = [$client ? rtrim($h, '*') . ' (client)' : $h, 'group'];
+            $o['widths'][] = str_contains($h, 'link') ? 30 : ($type === 'text' || $type === 'product' || $type === 'angle' ? 24 : 16);
+            if ($l = $type === 'angle' ? ($names ? $x->addList('Angles', $names) : null) : $listOf($type)) $o['validations'][] = [$col($c) . "$first:" . $col($c) . $last, $l];
+            for ($i = $first; $i <= $last; $i++) $r[$i][$c] = ['', $type === 'money' ? 'money' : ($client ? 'fill' : 'cell')];
+            if ($h === 'Fee') $sum[$t] = "$name!\$" . $col($c) . "\$$first:\$" . $col($c) . "\$$last";
         }
-        $rng = fn($h) => "$name!\${$at[$h]}\$$first:\${$at[$h]}\$$last";
-        $sum[$t] = ['fee' => $rng('Fee'), 'goods' => $rng('Product cost'), 'ship' => $rng('Shipping cost')];
         $r[1][$hasLogo ? 1 : 0] = ["{$brand['name']}: $name tracker, $when", 'title'];
-        $r[2] = [0 => ['Fee budget', 'label'], 1 => [$in['budgets'][$t], 'money'], 2 => ['Used', 'label'], 3 => [['f' => 'SUM(' . $sum[$t]['fee'] . ')'], 'money'],
-                 4 => ['Left', 'label'], 5 => [['f' => 'B2-D2'], 'money'], 6 => ['Orange columns are filled by the client', 'note']];
-        $o['freeze'] = 'B5';
+        $r[2] = [0 => ['Fee budget', 'label'], 1 => [$in['budgets'][$t], 'money'], 2 => ['Used', 'label'], 3 => [['f' => "SUM({$sum[$t]})"], 'money'], 4 => ['Left', 'label'], 5 => [['f' => 'B2-D2'], 'money']];
         $creator[$name] = [$r, $o];
     }
 
@@ -227,6 +209,15 @@ function poaWorkbook(array $brand, string $month, array $overview, array $tabs, 
         for ($i = 0; $i < 5; $i++) $r[$n][$i] = [$i ? '' : $t, 'cell'];
         $m[] = "A$n:E$n"; $h[$n] = max(18, 15 * (int)ceil(mb_strlen($t) / 105) + 15 * substr_count($t, "\n") + 4); $n++;
     };
+    if (isset($overview['sheet'])) {
+        // One heading and one answer per row.
+        $r = [1 => $r[1]]; $h = [1 => 34]; $n = 3;
+        foreach ($overview['sheet'] as $row) {
+            $r[$n] = [[$row['k'], 'head'], [$row['v'], 'cell']]; $lines = 0; foreach (explode("\n", $row['v']) as $l) $lines += max(1, (int)ceil(mb_strlen($l) / 82));
+            $h[$n] = 16 * $lines + 6; $n++;
+        }
+        $x->sheet('Overview', $r, ['widths' => [30, 80], 'heights' => $h, 'logo' => $hasLogo]);
+    } else {
     $band('This month'); $wide($overview['executive_summary'] ?? ''); $n++;
     if ($in) {
         $band('Targets');
@@ -239,8 +230,8 @@ function poaWorkbook(array $brand, string $month, array $overview, array $tabs, 
         $line = function (string $l, float $p, mixed $used) use (&$r, &$n) { $r[$n] = [0 => [$l, 'label'], 1 => [$p, 'money'], 2 => [$used, 'money'], 3 => [['f' => "B$n-C$n"], 'money']]; $n++; };
         foreach ($in['budgets']['ads'] as $ch => $v) if ($v > 0) $line("Ads: $ch", $v, '');
         $adEnd = $n - 1;
-        foreach (['ugc' => 'UGC creator fees', 'influencer' => 'Influencer fees'] as $t => $l) if (isset($sum[$t])) $line($l, $in['budgets'][$t], ['f' => 'SUM(' . $sum[$t]['fee'] . ')']);
-        if ($sum) $line('Product and shipping', $in['budgets']['shipping'], ['f' => 'SUM(' . implode(',', array_merge(...array_map(fn($s) => [$s['goods'], $s['ship']], array_values($sum)))) . ')']);
+        foreach (['ugc' => 'UGC creator fees', 'influencer' => 'Influencer fees'] as $t => $l) if (isset($sum[$t])) $line($l, $in['budgets'][$t], ['f' => "SUM({$sum[$t]})"]);
+        if ($sum) $line('Product and shipping', $in['budgets']['shipping'], '');
         $r[$n] = [0 => ['Total', 'label']]; foreach (['B', 'C', 'D'] as $i => $L) $r[$n][$i + 1] = [['f' => "SUM($L$start:$L" . ($n - 1) . ')'], 'total'];
         $tot = $n; $n++;
         $r[$n] = [0 => ['ROAS on ad spend', 'label'], 1 => [['f' => "B$rev/SUM(B$start:B$adEnd)"], 'ratio']]; $n++;
@@ -254,13 +245,15 @@ function poaWorkbook(array $brand, string $month, array $overview, array $tabs, 
     $team = array_filter((array)($overview['team'] ?? []), fn($v) => is_string($v) && $v !== '');
     if ($team) { $band('Team'); foreach ($team as $k => $v) { $r[$n] = [0 => [(string)$k, 'label'], 1 => [$v, 'cell']]; $n++; } }
     $x->sheet('Overview', $r, ['widths' => [28, 22, 18, 34, 34], 'merges' => $m, 'heights' => $h, 'logo' => $hasLogo]);
+    }
 
     foreach ($tabs as $t => $def) {
-        $cols = $def['cols']; $r = []; $o = ['widths' => [], 'validations' => [], 'freeze' => 'B4', 'heights' => [1 => 34], 'logo' => $hasLogo]; $c = 0; $end = max(count($rows[$t] ?? []) + 3, 4) + 15;
+        if (isset($def['cols']['item']) || isset($def['cols']['type'], $def['cols']['hook'])) { poaGrouped($x, $def, $rows[$t] ?? [], isset($def['cols']['item']), "{$brand['name']}: {$def['label']}, $when", $listOf, $hasLogo); continue; }
+        $cols = $def['cols']; $r = []; $o = ['widths' => [], 'validations' => [], 'freeze' => 'B4', 'heights' => [1 => 34], 'logo' => $hasLogo]; $c = 0; $end = max(count($rows[$t] ?? []) + 3, 4) + (($extra['v'] ?? 1) > 1 ? 3 : 15);
         $r[1][$hasLogo ? 1 : 0] = ["{$brand['name']}: {$def['label']}, $when", 'title'];
         foreach ($cols as $k => [$head, $type]) {
             $r[3][$c] = [$head, 'group'];
-            $o['widths'][] = $type === 'long' ? 34 : ($type === 'number' ? 10 : 20);
+            $o['widths'][] = $type === 'long' ? (isset($cols['page']) || isset($cols['competitor']) ? 38 : 34) : ($type === 'number' ? 10 : 20);
             if ($l = $listOf($type)) $o['validations'][] = [$col($c) . '4:' . $col($c) . $end, $l];
             for ($i = 4; $i <= $end; $i++) $r[$i][$c] = [$rows[$t][$i - 4][$k] ?? '', $type === 'date' ? 'date' : 'cell'];
             $c++;
@@ -269,4 +262,34 @@ function poaWorkbook(array $brand, string $month, array $overview, array $tabs, 
     }
     foreach ($creator as $name => [$r, $o]) $x->sheet($name, $r, $o);
     return $x->build();
+}
+
+/**
+ * Communication: a heading for the brand and for each product, with its messages under it.
+ * Creative: product and angle once at the left, with the six pieces as rows beside them.
+ */
+function poaGrouped(PoaXlsx $x, array $def, array $rows, bool $bands, string $title, callable $listOf, bool $logo): void {
+    $cols = $def['cols']; if ($bands) unset($cols['item']); $keys = array_keys($cols); $end = count($keys) - 1; $L = fn(int $i) => PoaXlsx::col($i);
+    $wide = ['language' => 11, 'type' => 13, 'framework' => 18, 'status' => 11, 'result' => 16, 'product' => 17, 'angle' => 20, 'hook' => 30, 'script' => 62, 'idea' => 62, 'donts' => 40];
+    $r = [1 => [$logo ? 1 : 0 => [$title, 'title']]]; $o = ['widths' => array_map(fn($k) => $wide[$k] ?? 34, $keys), 'merges' => [], 'validations' => [], 'heights' => [1 => 34], 'freeze' => $bands ? 'A4' : 'C4', 'logo' => $logo];
+    foreach ($keys as $c => $k) $r[3][$c] = [$cols[$k][0], $bands ? 'head' : 'group'];
+    $n = 4; $was = null; $from = 4; $pair = $bands ? [] : [0, 1];
+    $close = function () use (&$o, &$from, &$n, $pair, $L) { if ($n - $from > 1) foreach ($pair as $c) $o['merges'][] = $L($c) . "$from:" . $L($c) . ($n - 1); };
+    foreach ($rows as $row) {
+        $g = $bands ? (string)$row['item'] : $row['product'] . '|' . $row['angle'];
+        if ($g !== $was) {
+            if ($was !== null) $close();
+            if ($bands) { for ($c = 0; $c <= $end; $c++) $r[$n][$c] = [$c ? '' : (mb_strtolower($g) === 'brand' ? 'Overall brand' : $g), 'group']; $o['merges'][] = "A$n:" . $L($end) . $n; $n++; }
+            $was = $g; $from = $n;
+        }
+        $lines = 1;
+        foreach ($keys as $c => $k) {
+            $v = !$bands && $c < 2 && $n > $from ? '' : ($row[$k] ?? ''); $r[$n][$c] = [$v, 'cell'];
+            $need = 0; foreach (explode("\n", (string)$v) as $l) $need += max(1, (int)ceil(mb_strlen($l) / ($o['widths'][$c] * 1.02))); if ($bands || $c > 1) $lines = max($lines, $need);
+        }
+        $o['heights'][$n] = 14.5 * $lines + 5; $n++;
+    }
+    if ($was !== null) $close();
+    if ($n > 4) foreach ($keys as $c => $k) if ($l = $listOf($cols[$k][1])) $o['validations'][] = [$L($c) . '4:' . $L($c) . ($n - 1), $l];
+    $x->sheet($def['label'], $r, $o);
 }

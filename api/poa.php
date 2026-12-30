@@ -3,6 +3,7 @@
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/ai.php';
 require_once __DIR__ . '/poa_lib.php';
+require_once __DIR__ . '/poa_data.php';
 
 $user   = requireAuth();
 $method = $_SERVER['REQUEST_METHOD'];
@@ -72,16 +73,25 @@ function poaPrevMonth(string $m): string { return date('Y-m', strtotime("$m-01 -
 /** A saved POA the way the screen reads it. */
 function poaOut(array $p): array {
     $extra = json_decode($p['extra_json'] ?? '', true) ?: null;
-    $tabs = poaTabs($extra['profile'] ?? null); $rows = [];
+    $tabs = poaTabs($extra['profile'] ?? null, $extra['v'] ?? 1); $rows = [];
     foreach ($tabs as $t => $_) $rows[$t] = json_decode($p[$t . '_json'] ?: '[]', true) ?: [];
     $u = dbGet('SELECT COALESCE(SUM(tokens_in),0) i, COALESCE(SUM(tokens_out),0) o FROM poa_ai_log WHERE poa_id=?', [$p['id']]);
     return ['id' => $p['id'], 'brand_id' => $p['brand_id'], 'month' => $p['poa_month'], 'created_by' => $p['created_by'], 'created_at' => $p['created_at'], 'updated_at' => $p['updated_at'],
-        'old' => $extra === null, 'overview' => json_decode($p['overview_json'] ?: '{}', true) ?: [], 'tabs' => $tabs, 'rows' => $rows,
+        'old' => $extra === null, 'v' => $extra['v'] ?? 1, 'reality' => $extra['reality'] ?? null, 'overview' => json_decode($p['overview_json'] ?: '{}', true) ?: [], 'tabs' => $tabs, 'rows' => $rows,
         'inputs' => $extra['inputs'] ?? null, 'chosen' => $extra['chosen'] ?? [], 'done' => $extra['done'] ?? [], 'tokens' => ['in' => (int)$u['i'], 'out' => (int)$u['o']]];
+}
+/** Everything a "number now" may quote, or null for plans made before the data was kept. */
+function poaKnown(array $extra): ?string {
+    return ($extra['v'] ?? 1) < 2 ? null : json_encode([$extra['data'] ?? [], $extra['reality'] ?? [], $extra['inputs']['problems'] ?? '', $extra['inputs']['notes'] ?? ''], JSON_UNESCAPED_UNICODE);
+}
+/** The saved data for the screen, with the brand's competitors. */
+function poaDataOut(array $brand, ?array $in): array {
+    $c = dbGet("SELECT data_json FROM poa_data WHERE brand_id=? AND part='competitors'", [$brand['id']]);
+    return pdOut($brand, (float)($in['targets']['revenue'] ?? 0), array_sum($in['budgets']['ads'] ?? [])) + ['competitors' => json_decode($c['data_json'] ?? '', true) ?: ['list' => [], 'at' => 0]];
 }
 function poaFlagAll(array $rows, array $extra, string $brandId, string $brandName): array {
     $products = array_column($extra['chosen'], 'name'); $others = poaOtherLines($brandId);
-    foreach ($rows as $t => $r) $rows[$t] = poaFlag($t, $r, array_merge([$brandName], $products), $products, $others);
+    foreach ($rows as $t => $r) $rows[$t] = poaFlag($t, $r, array_merge([$brandName], $products), $products, $others, ($k = poaKnown($extra)) !== null && $t === 'creative' ? $k . json_encode([$extra['chosen'], $extra['inputs']['offer'] ?? ''], JSON_UNESCAPED_UNICODE) : $k);
     return $rows;
 }
 
@@ -101,7 +111,7 @@ if ($method === 'GET' && $action === 'context') {
         // A new month starts with last month's team only; targets and offers are entered fresh.
         'last_team' => $last ? (json_decode($last['inputs_json'], true)['team'] ?? []) : [],
         'budget' => poaBudgetMonth($brand['id'], $month), 'previous' => poaBudgetMonth($brand['id'], poaPrevMonth($month)),
-        'dropdowns' => getPoaDropdowns($brand['id']), 'poa' => $poa ? poaOut($poa) : null, 'tokens_month' => ['in' => (int)$u['i'], 'out' => (int)$u['o']],
+        'data' => poaDataOut($brand, $in ? json_decode($in['inputs_json'], true) : null), 'languages' => POA_LANGS, 'dropdowns' => getPoaDropdowns($brand['id']), 'poa' => $poa ? poaOut($poa) : null, 'tokens_month' => ['in' => (int)$u['i'], 'out' => (int)$u['o']],
         'can_shopify' => $user['role'] === 'superadmin' || in_array('pricing', (array)$user['pages'], true)]);
 }
 
@@ -205,7 +215,38 @@ if ($method === 'POST' && $action === 'draft_personas') {
     json_out(['ok' => true, 'drafted' => $n, 'products' => array_values(poaProducts($brand['id'])), 'usage' => aiUsage()]);
 }
 
-// ── Step 3: monthly inputs ───────────────────────────────────
+// ── Step 3: what the data says ───────────────────────────────
+// One part per request and one request at a time for everybody, so the server never works on more than one.
+if ($method === 'POST' && $action === 'data_pull') {
+    ini_set('memory_limit', '20M'); set_time_limit(100);
+    $brand = poaBrand($user, bodyGet('brand_id')); $b = pdBrand($brand); $force = !empty(body()['refresh']);
+    if (!(int)(dbGet("SELECT GET_LOCK('poa_data',0) AS ok")['ok'] ?? 0)) json_out(['ok' => true, 'busy' => true]);
+    $due = pdDue($b, pdLoad($brand['id']), $force); $part = $due[0] ?? null;
+    if ($part) pdPull($b, $part);
+    dbGet("SELECT RELEASE_LOCK('poa_data') AS ok");
+    $left = array_slice($due, 1); $out = ['ok' => true, 'left' => count($left), 'next' => $left ? PD_NAMES[$left[0]] : '', 'mb' => round(memory_get_peak_usage(true) / 1048576, 1)];
+    if (!$left) { $in = dbGet('SELECT inputs_json FROM poa_inputs WHERE brand_id=? AND poa_month=?', [$brand['id'], poaMonth(bodyGet('month'))]); $out['data'] = poaDataOut($brand, $in ? json_decode($in['inputs_json'], true) : null); }
+    json_out($out);
+}
+
+if ($method === 'POST' && in_array($action, ['find_competitors', 'check_competitors', 'save_competitors'], true)) {
+    set_time_limit(200);
+    $brand = poaBrand($user, bodyGet('brand_id')); $list = poaCleanCompetitors(bodyGet('list', []));
+    if ($action === 'find_competitors') {
+        [$profile] = poaProfile($brand['id']);
+        $new = poaFindCompetitors(array_filter(['brand' => $brand['name'], 'website' => $profile['website'] ?? '', 'sells' => $profile['category'] ?? $brand['industry'], 'our_products' => array_map(fn($p) => array_filter(['name' => $p['name'], 'lowest_price' => $p['details']['price'], 'facts' => mb_substr($p['details']['facts'], 0, 300)]), array_slice(array_values(poaProducts($brand['id'])), 0, 6)), 'most_orders_come_from' => array_slice(array_keys(pdLoad($brand['id'])['places']['data']['states'] ?? []), 0, 4), 'names_the_team_gave' => $profile['competitors'] ?? '']), $brand['id'], $who);
+        // Rows a person has already confirmed stay as they are.
+        $keep = array_values(array_filter($list, fn($c) => $c['ok'])); $have = array_map(fn($c) => mb_strtolower($c['name']), $keep);
+        $list = array_slice(array_merge($keep, array_values(array_filter($new, fn($c) => !in_array(mb_strtolower($c['name']), $have, true)))), 0, 8);
+    }
+    if ($action === 'check_competitors') foreach ($list as $i => &$c) if ($i < 8) $c['seen'] = siteCheckPrice($c['link'], $c['price']);
+    unset($c);
+    $d = ['list' => $list, 'at' => time(), 'by' => $who];
+    dbRun("INSERT INTO poa_data (brand_id,part,data_json,pulled_at,tried_at) VALUES (?,'competitors',?,?,?) ON DUPLICATE KEY UPDATE data_json=VALUES(data_json),pulled_at=VALUES(pulled_at)", [$brand['id'], json_encode($d, JSON_UNESCAPED_UNICODE), time(), time()]);
+    json_out(['ok' => true, 'competitors' => $d]);
+}
+
+// ── Step 4: monthly inputs ───────────────────────────────────
 if ($method === 'POST' && $action === 'save_inputs') {
     $brand = poaBrand($user, bodyGet('brand_id')); $month = poaMonth(bodyGet('month')); $in = poaCleanInputs((array)bodyGet('inputs', []));
     dbRun('INSERT INTO poa_inputs (brand_id,poa_month,inputs_json,updated_by) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE inputs_json=VALUES(inputs_json),updated_by=VALUES(updated_by)', [$brand['id'], $month, json_encode($in, JSON_UNESCAPED_UNICODE), $who]);
@@ -213,7 +254,7 @@ if ($method === 'POST' && $action === 'save_inputs') {
     json_out(['ok' => true, 'inputs' => $in, 'missing' => poaMissing($profile, $status, $in, poaChosen($in, poaProducts($brand['id'])))]);
 }
 
-// ── Step 4: the plan ─────────────────────────────────────────
+// ── Step 5: the plan ─────────────────────────────────────────
 // start makes an empty plan from the saved inputs; generate then fills it a few tabs at a time, so
 // each request stays short and one that fails can be tried again on its own.
 if ($method === 'POST' && $action === 'start') {
@@ -222,10 +263,12 @@ if ($method === 'POST' && $action === 'start') {
     $in = poaCleanInputs(json_decode($row['inputs_json'] ?? '{}', true) ?: []); [$profile, $status] = poaProfile($brand['id']);
     $chosen = poaChosen($in, poaProducts($brand['id']));
     if ($miss = poaMissing($profile, $status, $in, $chosen)) json_err('Before generating: ' . implode('. ', $miss) . '.');
-    $id = uuid4(); $t = $in['targets']; $fmt = fn($n) => '₹' . number_format($n);
-    $ov = ['executive_summary' => '', 'target_revenue' => $fmt($t['revenue']), 'target_roas' => $t['roas'] . 'x', 'primary_kpi' => $profile['primary_kpi'], 'milestones' => [], 'team' => $in['team']];
+    // The plan keeps the numbers it was built from, so it can be checked later.
+    $saved = pdLoad($brand['id']); $ads = array_sum($in['budgets']['ads']); $real = pdReality($saved, $in['targets']['revenue'], $ads);
+    $id = uuid4();
+    $ov = ['sheet' => poaSheet($brand['name'], $month, $in, $chosen, $profile, $saved, $real), 'languages' => $in['languages']];
     dbRun("INSERT INTO poa_generations (id,brand_id,brand_name,poa_month,overview_json,communication_json,competitors_json,website_json,creative_json,retention_json,created_by,extra_json) VALUES (?,?,?,?,?,'[]','[]','[]','[]','[]',?,?)",
-        [$id, $brand['id'], $brand['name'], $month, json_encode($ov, JSON_UNESCAPED_UNICODE), $who ?: 'System', json_encode(['inputs' => $in, 'profile' => $profile, 'chosen' => $chosen, 'done' => []], JSON_UNESCAPED_UNICODE)]);
+        [$id, $brand['id'], $brand['name'], $month, json_encode($ov, JSON_UNESCAPED_UNICODE), $who ?: 'System', json_encode(['v' => POA_V, 'data' => pdFacts($saved), 'reality' => $real, 'competitors' => array_values(array_filter($saved['competitors']['data']['list'] ?? [], fn($c) => $c['ok'])), 'inputs' => $in, 'profile' => $profile, 'chosen' => $chosen, 'done' => []], JSON_UNESCAPED_UNICODE)]);
     auditLog($user['id'], $who, 'POA_CREATED', $brand['name'] . ' ' . $month);
     json_out(['ok' => true, 'poa' => poaOut(dbGet('SELECT * FROM poa_generations WHERE id=?', [$id]))]);
 }
@@ -233,8 +276,8 @@ if ($method === 'POST' && $action === 'start') {
 if ($method === 'POST' && $action === 'generate') {
     set_time_limit(240);
     $p = poaRow($user, bodyGet('id')); $extra = json_decode($p['extra_json'] ?? '', true);
-    if (!$extra) json_err('This plan was made with the old version. Generate a new one.');
-    $tabs = poaTabs($extra['profile']); $want = array_values(array_intersect(array_merge(['overview'], array_keys($tabs)), (array)bodyGet('tabs', [])));
+    if (!$extra || ($extra['v'] ?? 1) < POA_V) json_err('This plan has the old layout. Generate a new one.');
+    $tabs = poaTabs($extra['profile'], POA_V); $want = array_values(array_intersect(array_merge(['overview'], array_keys($tabs)), (array)bodyGet('tabs', [])));
     if (!$want) json_err('Nothing to write');
     $in = $extra['inputs']; $prev = poaPrevMonth(substr($p['poa_month'], 0, 7));
     $lastPlan = dbGet('SELECT * FROM poa_generations WHERE brand_id=? AND poa_month<? AND extra_json IS NOT NULL ORDER BY poa_month DESC,created_at DESC LIMIT 1', [$p['brand_id'], $p['poa_month']]);
@@ -245,40 +288,60 @@ if ($method === 'POST' && $action === 'generate') {
         'month_goal' => $in['goal'], 'offer' => $in['offer'], 'discount_limit' => $in['discount_cap'], 'problems_seen' => $in['problems'], 'fixes_wanted' => $in['fixes'],
         'competitors' => $in['competitors'] ?: $extra['profile']['competitors'], 'notes' => $in['notes'], 'team' => $in['team'],
         'last_month_numbers' => ($b = poaBudgetMonth($p['brand_id'], $prev)) ? ['sales' => $b['sales'], 'ad_spend' => $b['spend'], 'roas' => $b['actual_roas']] : null,
-        'last_plan' => $lastPlan ? ['month' => $lastPlan['poa_month'], 'creative' => $short($lastPlan['creative_json'], ['product', 'angle', 'hook_idea', 'result', 'status']), 'retention' => $short($lastPlan['retention_json'], ['campaign', 'result'])] : null,
-        'messages_already_planned' => in_array('communication', $want, true) ? null : $short($p['communication_json'], ['product', 'persona', 'pain_point', 'value_prop', 'angle']),
+        'last_plan' => $lastPlan ? ['month' => $lastPlan['poa_month'], 'creative' => $short($lastPlan['creative_json'], ['product', 'angle', 'type', 'hook_idea', 'hook', 'result', 'status']), 'retention' => $short($lastPlan['retention_json'], ['campaign', 'result'])] : null,
+        'messages_already_planned' => in_array('communication', $want, true) ? null : $short($p['communication_json'], ['item', 'who', 'problem', 'message', 'donts']),
+        'languages' => $in['languages'], 'data' => in_array('website', $want, true) ? $extra['data'] : array_diff_key($extra['data'], ['website_pages' => 1, 'website_faults' => 1]), 'what_the_target_needs' => $extra['reality'], 'competitors_checked' => array_map(fn($c) => array_filter(array_diff_key($c, ['ok' => 1])), $extra['competitors']),
     ]);
     $rewrite = [];
     if (!empty(body()['rewrite'])) foreach ($want as $t) if ($t !== 'overview') $rewrite[$t] = json_decode($p[$t . '_json'], true) ?: [];
-    $d = poaAsk(($rewrite ? 'Rewrite: ' : 'Plan: ') . implode(', ', $want), POA_SYSTEM, poaPlanPrompt($facts, $want, $tabs, getPoaDropdowns($p['brand_id']), $in['creative_qty'], $rewrite), 2000 + 700 * max(3, count($extra['chosen'])) * count($want), $p['brand_id'], $p['id'], $who);
+    // Creative is written one angle at a time, so every script gets the AI's full attention and no answer is cut short.
+    $at = 0;
+    if ($want === ['creative']) {
+        $sets = []; foreach (json_decode($p['creative_json'], true) ?: [] as $r) $sets[$r['product'] . '|' . $r['angle']][] = $r;
+        $sets = array_values($sets); $at = max(1, min((int)bodyGet('angle', 1), $in['angles'], count($sets) + 1));
+        if ($rewrite) $rewrite = isset($sets[$at - 1]) ? ['creative' => $sets[$at - 1]] : [];
+        $facts['angles_already_written'] = array_map(fn($x) => ['product' => $x[0]['product'], 'angle' => $x[0]['angle'], 'hooks' => array_column($x, 'hook')], array_values(array_diff_key($sets, [$at - 1 => 1])));
+    } elseif (in_array('creative', $want, true)) json_err('Creative is written on its own');
+    $d = poaAsk(($rewrite ? 'Rewrite: ' : 'Plan: ') . implode(', ', $want), POA_SYSTEM, poaPlanPrompt($facts, $want, $tabs, getPoaDropdowns($p['brand_id']), $at, $in['budgets'], $rewrite), $at ? 7000 : 2000 + 700 * max(3, count($extra['chosen'])) * count($want), $p['brand_id'], $p['id'], $who);
     $new = [];
     foreach ($want as $t) {
         if (!array_key_exists($t, $d) || !is_array($d[$t])) json_err("The AI left out the $t part, so nothing was changed. Try again.", 422);
         if ($t !== 'overview') $new[$t] = poaCleanRows($d[$t], $tabs[$t]['cols']);
     }
+    if ($at) {
+        if (count($new['creative']) < 6) json_err('The AI left out some of the scripts, so nothing was changed. Try again.', 422);
+        $new['creative'] = array_map(fn($r) => ['product' => $new['creative'][0]['product'], 'angle' => $new['creative'][0]['angle']] + $r, array_slice($new['creative'], 0, 6));
+        $sets[$at - 1] = $new['creative']; $new['creative'] = array_merge(...$sets);
+    }
     $new = poaFlagAll($new, $extra, $p['brand_id'], $p['brand_name']);
+    // The screen sends an angle back once when an editor would.
+    $weak = $at ? count(array_filter(array_slice($new['creative'], array_sum(array_map('count', array_slice($sets, 0, $at - 1))), 6), fn($r) => !empty($r['_flag']))) : 0;
     // Other tabs may have been saved while the AI was writing, so read the plan again and change only these.
     db()->beginTransaction();
     $now = dbGet('SELECT overview_json,extra_json FROM poa_generations WHERE id=? FOR UPDATE', [$p['id']]);
-    $ex = json_decode($now['extra_json'], true); $ex['done'] = array_values(array_unique(array_merge($ex['done'], $want)));
+    $ex = json_decode($now['extra_json'], true); $ex['done'] = array_values(array_unique(array_merge($ex['done'], $at && $at < $in['angles'] ? [] : $want)));
     foreach ($new as $t => $rows) dbRun("UPDATE poa_generations SET {$t}_json=? WHERE id=?", [json_encode($rows, JSON_UNESCAPED_UNICODE), $p['id']]);
     if (in_array('overview', $want, true)) {
         $ov = json_decode($now['overview_json'], true) ?: [];
-        $ov['executive_summary'] = poaStr($d['overview']['executive_summary'] ?? '', 4000);
-        $ov['milestones'] = array_values(array_filter(array_map(fn($m) => poaStr($m, 400), array_slice((array)($d['overview']['milestones'] ?? []), 0, 8)), 'strlen'));
+        $a = $d['overview'];
+        foreach ($ov['sheet'] as &$r) if (($k = array_search($r['k'], POA_OV_AI, true)) !== false && poaStr($a[$k] ?? '') !== '') $r['v'] = poaStr($a[$k], 800);
+        unset($r); $ov['sheet'] = poaCleanSheet($ov['sheet'], poaKnown($extra));
         dbRun('UPDATE poa_generations SET overview_json=? WHERE id=?', [json_encode($ov, JSON_UNESCAPED_UNICODE), $p['id']]);
     }
     dbRun('UPDATE poa_generations SET extra_json=? WHERE id=?', [json_encode($ex, JSON_UNESCAPED_UNICODE), $p['id']]);
     db()->commit();
-    json_out(['ok' => true, 'poa' => poaOut(dbGet('SELECT * FROM poa_generations WHERE id=?', [$p['id']])), 'usage' => aiUsage()]);
+    json_out(['ok' => true, 'poa' => poaOut(dbGet('SELECT * FROM poa_generations WHERE id=?', [$p['id']])), 'usage' => aiUsage(), 'weak' => $weak]);
 }
 
 if ($method === 'POST' && $action === 'save') {
-    $p = poaRow($user, bodyGet('id')); $extra = json_decode($p['extra_json'] ?? '', true) ?: null; $tabs = poaTabs($extra['profile'] ?? null);
+    $p = poaRow($user, bodyGet('id')); $extra = json_decode($p['extra_json'] ?? '', true) ?: null; $tabs = poaTabs($extra['profile'] ?? null, $extra['v'] ?? 1);
     $o = (array)bodyGet('overview', []); $ov = json_decode($p['overview_json'], true) ?: [];
-    $ov['executive_summary'] = poaStr($o['executive_summary'] ?? '', 4000);
-    $ov['milestones'] = array_values(array_filter(array_map(fn($m) => poaStr($m, 400), array_slice((array)($o['milestones'] ?? []), 0, 20)), 'strlen'));
-    $ov['team'] = []; foreach ((array)($o['team'] ?? []) as $k => $v) if (poaStr($v) !== '') $ov['team'][poaStr($k, 60)] = poaStr($v, 100);
+    if (($extra['v'] ?? 1) >= 2) $ov['sheet'] = poaCleanSheet($o['sheet'] ?? [], poaKnown($extra));
+    else {
+        $ov['executive_summary'] = poaStr($o['executive_summary'] ?? '', 4000);
+        $ov['milestones'] = array_values(array_filter(array_map(fn($m) => poaStr($m, 400), array_slice((array)($o['milestones'] ?? []), 0, 20)), 'strlen'));
+        $ov['team'] = []; foreach ((array)($o['team'] ?? []) as $k => $v) if (poaStr($v) !== '') $ov['team'][poaStr($k, 60)] = poaStr($v, 100);
+    }
     $rows = []; $in = (array)bodyGet('rows', []);
     foreach ($tabs as $t => $def) if (array_key_exists($t, $in)) $rows[$t] = poaCleanRows($in[$t], $def['cols']);
     if ($extra) $rows = poaFlagAll($rows, $extra, $p['brand_id'], $p['brand_name']);

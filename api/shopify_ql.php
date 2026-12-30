@@ -505,13 +505,13 @@ function shopifyQlFunnel(string $sub, string $token, string $start, string $end)
  * Returns ['rows' => [['cohort_month','cohort_size','months'=>[0..5 => % or null]], ...]]
  * or ['error' => msg].
  */
-function shopifyQlCohorts(string $sub, string $token, string $end, int $cohorts = 6): array {
+function shopifyQlCohorts(string $sub, string $token, string $end, int $cohorts = 6, ?callable $ask = null): array {
     $endMonth = date('Y-m-01', strtotime($end));
     $back = (int)((date('Y') - date('Y', strtotime($endMonth))) * 12 + (date('n') - date('n', strtotime($endMonth))));
     if ($back < 0) $back = 0;
     $from = $back + $cohorts - 1;
     $untilExpr = $back === 0 ? 'today' : "endOfMonth(-{$back}m)";
-    $r = shopifyQL($sub, $token,
+    $r = ($ask ?? fn(string $q) => shopifyQL($sub, $token, $q))(
         "FROM customer_cohorts_monthly SHOW customer_cohorts_monthly_customers, "
         . "customer_cohorts_monthly_customers_customer_cohort_period_totals, "
         . "customer_cohorts_monthly_customers_periods_since_first_purchase_totals, "

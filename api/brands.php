@@ -8,7 +8,7 @@ function obfuscateIntegrations(?string $json): ?string {
     if (!$json) return null;
     $arr = json_decode($json, true);
     if (!is_array($arr)) return $json;
-    $keysToObfuscate = ['shopify_access_token', 'meta_access_token', 'shopify_client_secret'];
+    $keysToObfuscate = ['shopify_access_token', 'meta_access_token', 'shopify_client_secret', 'clarity_token'];
     foreach ($keysToObfuscate as $k) {
         if (!empty($arr[$k])) {
             $arr[$k] = str_repeat('·', 8);

@@ -1,6 +1,6 @@
 <?php
 // The reconnect box (assets/connect.js): what one connection is missing, and saving only that.
-//   GET  ?action=status&service=shopify|meta|google|ai&brand=<slug or id>
+//   GET  ?action=status&service=shopify|meta|google|clarity|ai&brand=<slug or id>
 //   POST ?action=save   {service, brand, fields…}   checked with the provider first, saved only if it works
 // Saved keys are never sent back: only whether one is there.
 require_once __DIR__ . '/config.php';
@@ -8,7 +8,7 @@ require_once __DIR__ . '/shopify_auth.php';
 
 $user = requireAuth(); $action = $_GET['action'] ?? ''; $post = $_SERVER['REQUEST_METHOD'] === 'POST';
 $service = (string)($post ? bodyGet('service', '') : ($_GET['service'] ?? ''));
-if (!in_array($service, ['shopify', 'meta', 'google', 'ai'], true)) json_err('Unknown connection');
+if (!in_array($service, ['shopify', 'meta', 'google', 'clarity', 'ai'], true)) json_err('Unknown connection');
 $shared = $service === 'google' || $service === 'ai';      // one connection for the whole agency
 if ($shared ? $user['role'] !== 'superadmin' : !canManage($user)) json_err($shared ? 'Only a superadmin can reconnect this. Please ask yours.' : 'Only a manager can reconnect this. Please ask yours.', 403);
 $brand = null; $int = [];
@@ -29,6 +29,7 @@ if ($action === 'status') {
             'connected' => $row && !empty($row['refresh_token']) && $row['shop'] === $sub && $row['client_id'] === $id, 'connected_at' => $row['connected_at'] ?? null, 'error' => (string)($int['shopify_token_error'] ?? '')];
     }
     if ($service === 'meta') $out += ['accounts' => (string)($int['meta_ad_account_ids'] ?? ''), 'has_token' => $has('meta_access_token')];
+    if ($service === 'clarity') $out += ['has_token' => $has('clarity_token')];
     if ($service === 'google') $out += ['has_client' => getSetting('google_client_id') !== '' && getSetting('google_client_secret') !== '', 'mark' => substr(hash('sha256', 'g' . getSetting('google_refresh_token')), 0, 12)];
     if ($service === 'ai') $out += ['provider' => getSetting('ai_provider', 'anthropic'), 'has' => ['anthropic' => getSetting('anthropic_api_key') !== '', 'openai' => getSetting('openai_api_key') !== '']];
     json_out($out);
@@ -82,6 +83,15 @@ if ($service === 'meta') {
         if ($code !== 200) json_err("Meta did not accept this token for account $a: " . ($r['error']['message'] ?? "HTTP $code") . '. Nothing was changed.');
     }
     connectSave($user, $brand, ['meta_access_token' => $tok, 'meta_ad_account_ids' => implode(',', $accts)]);
+    json_out(['ok' => true]);
+}
+
+if ($service === 'clarity') {
+    $tok = $in('access_token'); if ($tok === '') json_err('Paste the Clarity token');
+    [$code] = connectGet('https://www.clarity.ms/export-data/api/v1/project-live-insights?numOfDays=1', ['Authorization: Bearer ' . $tok, 'Content-Type: application/json']);
+    // 429 means the token is right but today's 10 requests are used up.
+    if ($code !== 200 && $code !== 429) json_err("Clarity did not accept this token (HTTP $code). Nothing was changed.");
+    connectSave($user, $brand, ['clarity_token' => $tok]);
     json_out(['ok' => true]);
 }
 

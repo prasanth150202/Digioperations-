@@ -269,6 +269,16 @@ function db(bool $forceReconnect = false): PDO {
               `updated_at` DATETIME NOT NULL DEFAULT NOW() ON UPDATE NOW(),
               PRIMARY KEY (`brand_id`, `poa_month`),
               CONSTRAINT `fk_poi_brand` FOREIGN KEY (`brand_id`) REFERENCES `brands`(`id`) ON DELETE CASCADE) $end");
+            // Totals from the store and ad accounts, one row per brand and part (api/poa_data.php)
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `poa_data` (
+              `brand_id` VARCHAR(36) NOT NULL,
+              `part` VARCHAR(20) NOT NULL,
+              `data_json` MEDIUMTEXT NULL,
+              `pulled_at` INT NOT NULL DEFAULT 0,
+              `tried_at` INT NOT NULL DEFAULT 0,
+              `error` VARCHAR(300) NOT NULL DEFAULT '',
+              PRIMARY KEY (`brand_id`, `part`),
+              CONSTRAINT `fk_pda_brand` FOREIGN KEY (`brand_id`) REFERENCES `brands`(`id`) ON DELETE CASCADE) $end");
             $pdo->exec("CREATE TABLE IF NOT EXISTS `poa_ai_log` (
               `id` INT AUTO_INCREMENT PRIMARY KEY,
               `brand_id` VARCHAR(36) NOT NULL,
