@@ -114,7 +114,7 @@ function poaReviewGaps(array $r, array $in, string $month, array $chosen): array
 /** The review the way the screen reads it. */
 function poaReviewOut(array $r, array $in, string $month, array $chosen, array $saved): array {
     if (!$r['languages']) $r['languages'] = $in['languages'] ?: array_values(array_intersect(POA_LANGS, array_keys(array_filter(pdLanguages($saved), fn($x) => $x >= 10))));
-    $known = json_encode([pdFacts($saved), $in, $chosen], JSON_UNESCAPED_UNICODE);
+    $known = json_encode([pdFacts($saved), pdReality($saved, $in['targets']['revenue'], array_sum($in['budgets']['ads'])) ?? [], $in, $chosen], JSON_UNESCAPED_UNICODE);
     foreach ($r['problems'] as &$x) if ($bad = poaUnknownNumbers($x['title'] . ' ' . $x['number'], $known)) $x['_flag'] = 'Not in the data: ' . implode(', ', array_slice($bad, 0, 3));
     unset($x);
     $gaps = poaReviewGaps($r, $in, $month, $chosen); $ok = array_diff_key($r['ok'], $gaps);
@@ -129,16 +129,16 @@ function poaReviewProblems(array $r): string {
 function poaReviewPrompt(array $facts, array $want, int $angles): string {
     $shape = []; $rules = [];
     if (in_array('problems', $want, true)) {
-        $shape['problems'] = [['title' => 'the problem in 10 words or fewer', 'number' => 'the figure that shows it, copied from the facts', 'fix' => 'what to do this month, in 20 words or fewer']];
-        $rules[] = 'problems: 4 to 7 real problems of this brand now, the biggest effect on sales first. Use facts.data.findings and the team\'s own notes. Join two that say the same thing. When the team\'s note and the data disagree, use the data and say so. Copy figures exactly; never work out a new one.';
+        $shape['problems'] = [['title' => 'the problem in 10 words or fewer', 'number' => 'one short sentence: the figure copied from the facts, with its unit and what it measures', 'fix' => 'what to do this month, in 20 words or fewer']];
+        $rules[] = 'problems: 4 to 7 real problems of this brand now, the biggest effect on sales first. Use facts.data.findings and the team\'s own notes. Join two that say the same thing. When the team\'s note and the data disagree, use the data and say so. Copy figures exactly; never work out a new one. facts.what_the_target_needs.roas is all store sales for each rupee spent on Meta, not the return Meta reports: call it that.';
     }
     if (in_array('theme', $want, true)) {
         $shape['theme'] = ['name' => 'the theme in 2 to 6 words', 'why' => 'why this theme suits the brand, the month and the main problem, in 30 words or fewer'];
         $rules[] = 'theme: one idea that joins the whole month, in words a client understands. It comes from the products, the buyers and the month, and is not a slogan any brand could use.';
     }
     if (in_array('days', $want, true)) {
-        $shape['days'] = [['name' => 'as in facts.calendar', 'date' => 'YYYY-MM-DD', 'why' => 'why it suits this product and the places that order', 'campaign' => 'what we run, for which product, and from which date']];
-        $rules[] = 'days: only special days of this month that suit both the brand and its market. Compare the languages of each day in facts.calendar with facts.orders_by_language: leave out a regional festival of places that hardly order. Leave out a day when the product has no honest link to it. You may add a day that is not in the calendar only when you are sure of it. An empty list is a correct answer. Respect the discount limit.';
+        $shape['days'] = [['name' => 'as in facts.calendar', 'date' => 'YYYY-MM-DD', 'why' => 'why it suits this product and the places that order', 'campaign' => 'what we run, for which product, and its start and end dates, written like 5 Jan']];
+        $rules[] = 'days: only special days of this month that suit both the brand and its market. Compare the languages of each day in facts.calendar with facts.orders_by_language: leave out a regional festival of places that hardly order. Leave out a day when the product has no honest link to it. You may add a day that is not in the calendar only when you are sure of it. An empty list is a correct answer. A campaign starts 7 to 10 days before the day, or on the first of the month when the day comes sooner, so that orders arrive in time; it never starts on the day itself. Respect the discount limit.';
     }
     if (in_array('angles', $want, true)) {
         $names = implode(' | ', array_column($facts['products'], 'name'));
