@@ -5,6 +5,7 @@ require_once __DIR__ . '/ai.php';
 require_once __DIR__ . '/poa_lib.php';
 require_once __DIR__ . '/poa_data.php';
 require_once __DIR__ . '/poa_review.php';
+require_once __DIR__ . '/poa_channels.php';
 
 $user   = requireAuth();
 $method = $_SERVER['REQUEST_METHOD'];
@@ -285,7 +286,7 @@ if ($method === 'POST' && $action === 'draft_review') {
     foreach ($want as $p) {
         if (!array_key_exists($p, $d) || !is_array($d[$p])) json_err('The AI left out the ' . POA_REVIEW[$p] . ', so nothing was changed. Try again.', 422);
         $r[$p] = poaReviewClean($p, $d[$p], $r, $month); unset($r['ok'][$p]);
-        if ($p === 'channels') $r[$p] = poaFitBudget($r[$p], $money['ad_spend']);
+        if ($p === 'channels') $r[$p] = poaCapBudget(poaFitBudget($r[$p], $money['ad_spend']), $money);
     }
     poaReviewStore($brand['id'], $month, $r);
     json_out(['ok' => true, 'review' => poaReviewOut($r, $in, $month, $chosen, $saved, $money), 'usage' => aiUsage()]);
@@ -318,8 +319,11 @@ if ($method === 'POST' && $action === 'start') {
     $id = uuid4();
     $ov = ['sheet' => poaSheet($brand['name'], $month, $in, $chosen, $profile, $saved, $real), 'languages' => $in['languages']];
     $money = poaMoney($brand['id'], $month, $saved, $in, $chosen); $mon = []; for ($t = strtotime("$month-01"); date('Y-m', $t) === $month; $t = strtotime('+1 day', $t)) if (date('N', $t) === '1') $mon[] = date('j', $t);
+    if (empty($real['likely'])) array_splice($ov['sheet'], array_search('Total budget', array_column($ov['sheet'], 'k'), true), 0, [['k' => 'Realistic sales', 'v' => isset($money['tracker_return']) ? pdRs(min(round($ads * $money['tracker_return'], -3), $in['targets']['revenue'])) . " at the last two months' {$money['tracker_return']}x"
+        : 'No past sales to judge from. Spend ' . pdRs($money['first_test']) . ' in the first 10 days, then set this from the real cost per order.']]);
     $at = array_search('Total budget', array_column($ov['sheet'], 'k'), true);
-    array_splice($ov['sheet'], $at, 0, [['k' => 'Break-even return', 'v' => isset($money['break_even_return']) ? "{$money['break_even_return']}x, from product cost only. Delivery, returns and fees come on top." : 'Add the cost of these products to work it out: ' . implode(', ', $money['cost_missing'] ?? [])],
+    array_splice($ov['sheet'], $at, 0, [['k' => 'Break-even return', 'v' => isset($money['break_even_return']) ? "{$money['break_even_return']}x, after product, packing, delivery, returns, tax and fees" : (isset($money['left_for_ads']) ? 'One order loses money before any ads. Check the price and costs.' : 'Add the cost of these products in the Pricing Calculator: ' . implode(', ', $money['cost_missing'] ?? []))],
+        ['k' => 'Most an order may cost', 'v' => isset($money['order_limit']) ? pdRs($money['order_limit']) . ", from {$money['order_limit_from']}" : 'Set it after the first 10 days'],
         ['k' => 'Weekly check', 'v' => 'Mondays: ' . implode(', ', $mon) . ' ' . date('M', strtotime("$month-01")) . '. Compare spend and cost per order with each channel tab, then move money by its rule.']]);
     array_splice($ov['sheet'], 2, 0, array_merge([['k' => 'Monthly theme', 'v' => $review['theme']['name']]], $review['days'] ? [['k' => 'Special days', 'v' => implode("\n", array_map(fn($d) => date('j M', strtotime($d['date'])) . ": {$d['name']}", $review['days']))]] : []));
     dbRun("INSERT INTO poa_generations (id,brand_id,brand_name,poa_month,overview_json,communication_json,competitors_json,website_json,creative_json,retention_json,created_by,extra_json) VALUES (?,?,?,?,?,'[]','[]','[]','[]','[]',?,?)",
@@ -350,7 +354,7 @@ if ($method === 'POST' && $action === 'generate') {
     if ($rev = $extra['review'] ?? null) {
         $facts['current_problems'] = $rev['problems']; $facts['monthly_theme'] = $rev['theme']; if ($rev['days']) $facts['special_days'] = $rev['days'];
         unset($facts['data']['findings'], $facts['problems_seen']);
-        if (!empty($rev['channels'])) { $facts['channel_budgets'] = $rev['channels']; $facts['limits'] = $extra['limits'] ?? []; $facts['approved_angles'] = $rev['angles']; }
+        if (!empty($rev['channels'])) { $facts['channel_budgets'] = $rev['channels']; $facts['limits'] = $extra['limits'] ?? []; if (isset($facts['limits']['most_an_order_may_cost'])) $facts['limits'] += ['order_limit' => $facts['limits']['most_an_order_may_cost']]; $facts['approved_angles'] = $rev['angles']; }
     }
     $rewrite = [];
     if (!empty(body()['rewrite'])) foreach ($want as $t) if ($t !== 'overview') $rewrite[$t] = poaTabRows($p, $extra, $t);

@@ -393,10 +393,14 @@ function poaChSum() {
   return `Ad spend <b>${poaRs(all)}</b> · Shared out <b>${poaRs(have)}</b>${d ? ` · <b>${poaRs(Math.abs(d))} ${d > 0 ? 'still to share' : 'too much'}</b>` : ' · Adds up'}`;
 }
 function poaMoneyNote() {
-  const m = POA.ctx.review.money || {}, l = [];
-  if (m.extra_return) l.push(`Last month's extra ${poaRs(m.extra_spend)} of ads brought ${poaRs(m.extra_sales)} more sales: <b>${m.extra_return}x</b>.${m.most_an_order_may_cost ? ` A new channel does as well when an order costs under <b>${poaRs(m.most_an_order_may_cost)}</b>.` : ''}`);
-  if (m.break_even_return) l.push(`Break-even return from product cost: <b>${m.break_even_return}x</b>, before delivery, returns and fees.`);
-  if (m.cost_missing?.length) l.push(`Add the cost in Products to see the break-even return: ${m.cost_missing.map(poaH).join(', ')}.`);
+  const m = POA.ctx.review.money || {}, l = [], h = Object.values(m.channels || {}), say = { main: 'Main channel', good: 'Good', weak: 'Weak', stopped: 'Stopped' };
+  if (m.order_limit) l.push(`Most an order may cost: <b>${poaRs(m.order_limit)}</b>, from ${poaH(m.order_limit_from)}.`);
+  h.forEach(c => l.push(`<b>${poaH(c.name)}: ${say[c.verdict]}.</b> ${poaRs(c.spend)} spent, ${c.return}x${c.order_cost ? `, ${poaRs(c.order_cost)} an order` : ''} ${c.verdict === 'stopped' ? 'when it last ran' : 'in the last 3 months'}.${m.has_history && c.verdict !== 'main' && c.most ? ` Keep it under ${poaRs(c.most)}.` : ''}${c.too_costly && c.verdict === 'main' ? ' An order costs more than the limit: repair it before adding money.' : ''}${c.stops ? ` It ran only ${c.ran_days} of ${c.of_days} days last month: check the balance.` : ''}${c.kinds && c.never_ran?.includes('Search') ? ' Search ads have never run.' : ''}`));
+  if (!m.has_history) l.push(`${h.length ? 'No ads in the last 3 months.' : 'No ad history for this brand yet.'} Start with one main channel, spend about ${poaRs(m.first_test)} in the first 10 days, then decide.`);
+  if (m.extra_return) l.push(`Last month's extra ${poaRs(m.extra_spend)} of ads brought ${poaRs(m.extra_sales)} more sales: <b>${m.extra_return}x</b>.`);
+  if (m.break_even_return) l.push(`Break-even return after all costs: <b>${m.break_even_return}x</b>.`);
+  if (m.left_for_ads <= 0) l.push('<b>One order loses money before any ads.</b> Check the price and costs in the Pricing Calculator.');
+  if (m.cost_missing?.length) l.push(`Add the cost in the Pricing Calculator to see the break-even return: ${m.cost_missing.map(poaH).join(', ')}.`);
   return l.length ? `<ul class="poa-site" style="margin-bottom:12px">${l.map(x => `<li>${x}</li>`).join('')}</ul>` : '';
 }
 /** Things in the inputs that do not fit each other or the data. They never stop the plan. */
@@ -410,6 +414,8 @@ function poaChecks() {
   on.forEach(p => { const x = f.find(q => q.key === 'view:' + name(p)); if (x) w.push(`${x.number} It has ${poaRs(p.budget)} of ad budget: check its product page first.`); });
   const lg = Array.isArray(c.data.languages) ? {} : c.data.languages, miss = Object.entries(lg).filter(([l, n]) => n >= 10 && !c.review.languages.includes(l)); if (miss.length) w.push(`Not chosen, but brings orders: ${miss.map(([l, n]) => `${l} (${n}%)`).join(', ')}.`);
   if (c.review.angles.length) { const no = on.map(name).filter(n => !c.review.angles.some(a => a.product === n)); if (no.length) w.push(`No angle for: ${no.join(', ')}.`); }
+  const mo = c.review.money || {}, key = n => /meta|facebook|instagram/i.test(n) ? 'meta' : /google|youtube/i.test(n) ? 'google' : /whats\s?app/i.test(n) ? 'whatsapp' : n.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  c.review.channels.forEach(x => { const h = (mo.channels || {})[key(x.name)]; if (mo.has_history && h && h.verdict !== 'main' && h.most && x.budget > h.most) w.push(`${x.name} has ${poaRs(x.budget)}, but its record is ${h.verdict === 'good' ? 'good only on a smaller budget' : h.verdict}. Keep it under ${poaRs(h.most)}.`); });
   if (!c.profile.proof) w.push('The brand profile has no proof (reviews, tests, certificates), so scripts have little to build trust with.');
   if (c.profile.tabs.competitors && !c.data.competitors.list.some(x => x.ok)) w.push('No competitor is ticked in Data, so the Competitors tab will be empty.');
   return w;

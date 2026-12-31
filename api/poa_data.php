@@ -13,10 +13,10 @@ const PD_HOUR = 3600;
 const PD_PARTS = [
     'visits' => ['shopify', 1], 'pages' => ['shopify', 1], 'months' => ['shopify', 1], 'products' => ['shopify', 1], 'days' => ['shopify', 1],
     'carts' => ['shopify', 1], 'places' => ['shopify', 7], 'repeat' => ['shopify', 7], 'stock' => ['shopify', 7],
-    'meta' => ['meta', 1], 'ga4' => ['ga4', 1], 'gsc' => ['gsc', 7], 'clarity' => ['clarity', 1], 'site' => ['site', 7],
+    'meta' => ['meta', 1], 'ga4' => ['ga4', 1], 'gsc' => ['gsc', 7], 'google' => ['gads', 1], 'clarity' => ['clarity', 1], 'site' => ['site', 7],
 ];
 const PD_NAMES = ['visits' => 'visits and checkout', 'pages' => 'pages and traffic', 'months' => 'monthly sales', 'products' => 'products and discounts', 'days' => 'daily sales', 'carts' => 'abandoned carts',
-    'places' => 'cities and states', 'repeat' => 'repeat customers', 'stock' => 'stock, returns and store search', 'meta' => 'Meta Ads', 'ga4' => 'Google Analytics', 'gsc' => 'Search Console', 'clarity' => 'Clarity', 'site' => 'the website'];
+    'places' => 'cities and states', 'repeat' => 'repeat customers', 'stock' => 'stock, returns and store search', 'meta' => 'Meta Ads', 'ga4' => 'Google Analytics', 'gsc' => 'Search Console', 'google' => 'Google Ads', 'clarity' => 'Clarity', 'site' => 'the website'];
 
 /** One short request. Stops reading at 1 MB so that a huge answer can never fill the memory. */
 function pdHttp(string $url, ?array $post = null, array $headers = [], int $wait = 25): array {
@@ -48,6 +48,7 @@ function pdHas(array $b, string $need): bool {
     return match ($need) {
         'shopify' => !empty($i['shopify_enabled']) && $b['sub'] !== '',
         'meta' => trim((string)($i['meta_ad_account_ids'] ?? '')) !== '' && trim((string)($i['meta_access_token'] ?? '')) !== '',
+        'gads' => !empty($i['google_ads_enabled']) && trim((string)($i['google_ads_customer_id'] ?? '')) !== '',
         'ga4' => !empty($i['ga4_property_id']), 'gsc' => !empty($i['gsc_site_url']), 'clarity' => !empty($i['clarity_token']), 'site' => $b['site'] !== '', default => false };
 }
 
@@ -76,7 +77,7 @@ function pdDue(array $b, array $saved, bool $force = false): array {
 function pdPull(array $b, string $part): void {
     $t = time(); $err = ''; $data = null;
     dbRun("INSERT INTO poa_data (brand_id,part,tried_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE tried_at=VALUES(tried_at)", [$b['id'], $part, $t]);
-    try { $data = ('pd' . ucfirst($part))($b); if (!$data) $err = 'nothing came back'; }
+    try { $data = $part === 'google' ? pdGoogleAds($b) : ('pd' . ucfirst($part))($b); if (!$data) $err = 'nothing came back'; }
     catch (Throwable $e) { $err = mb_substr($e->getMessage(), 0, 300) ?: 'failed'; }
     if ($data && ($miss = pdMissed()) !== '') $data['missed'] = $miss;
     if ($data) dbRun('UPDATE poa_data SET data_json=?,pulled_at=?,error=? WHERE brand_id=? AND part=?', [json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR), $t, '', $b['id'], $part]);
@@ -217,6 +218,18 @@ function pdGoogle(): string {
     [$j] = pdHttp('https://oauth2.googleapis.com/token', ['client_id' => $id, 'client_secret' => $s, 'refresh_token' => $r, 'grant_type' => 'refresh_token']);
     return $t = $j['access_token'] ?? throw new RuntimeException('the shared Google account is not connected');
 }
+/** Google Ads: the campaigns of the last 90 days, the money by kind of campaign, and every kind that ever ran. */
+function pdGoogleAds(array $b): array {
+    $id = preg_replace('/\D/', '', (string)$b['int']['google_ads_customer_id']); $mcc = preg_replace('/\D/', '', (string)($b['int']['google_ads_mcc_id'] ?? '')) ?: $id; $from = date('Y-m-d', strtotime($b['to'] . ' -89 days'));
+    $ask = fn(string $q) => pdHttp("https://googleads.googleapis.com/v25/customers/$id/googleAds:search", ['query' => $q], ['Authorization: Bearer ' . pdGoogle(), 'developer-token: ' . getSetting('google_developer_token'), "login-customer-id: $mcc"])[0]['results'] ?? [];
+    $kind = fn($r) => ucwords(strtolower(str_replace('_', ' ', $r['campaign']['advertisingChannelType'] ?? 'Unknown'))); $o = ['from' => $from, 'to' => $b['to'], 'campaigns' => [], 'types' => [], 'ever' => []];
+    foreach ($ask("SELECT campaign.name, campaign.status, campaign.advertising_channel_type, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM campaign WHERE segments.date BETWEEN '$from' AND '{$b['to']}' AND metrics.cost_micros > 0 ORDER BY metrics.cost_micros DESC LIMIT 25") as $r) {
+        $m = $r['metrics'] ?? []; $x = [round((float)($m['costMicros'] ?? 0) / 1e6), round((float)($m['conversionsValue'] ?? 0)), round((float)($m['conversions'] ?? 0))]; $k = $kind($r); $t = $o['types'][$k] ?? [0, 0, 0];
+        $o['campaigns'][mb_substr((string)($r['campaign']['name'] ?? ''), 0, 120)] = [...$x, $k, ($r['campaign']['status'] ?? '') === 'ENABLED']; $o['types'][$k] = [$t[0] + $x[0], $t[1] + $x[1], $t[2] + $x[2]];
+    }
+    foreach ($ask('SELECT campaign.advertising_channel_type, metrics.cost_micros FROM campaign WHERE metrics.cost_micros > 0 LIMIT 300') as $r) $o['ever'][$kind($r)] = 1;
+    $o['ever'] = array_keys($o['ever']); return $o;
+}
 function pdGa4(array $b): array {
     $ask = function (array $dims, array $mets, int $limit) use ($b) {
         [$j] = pdHttp("https://analyticsdata.googleapis.com/v1beta/properties/{$b['int']['ga4_property_id']}:runReport", ['dateRanges' => [['startDate' => $b['from'], 'endDate' => $b['to']]],
@@ -333,7 +346,10 @@ function pdLanguages(array $s): array {
 /** The numbers for the AI: short, already worked out, nothing personal. */
 function pdFacts(array $s): array {
     $d = fn(string $p) => $s[$p]['data'] ?? []; $row = fn(array $x) => $x['visits'] . ' visits, ' . $x['cart'] . ' carts, ' . $x['checkout'] . ' checkouts, ' . $x['bought'] . ' orders';
-    $camp = array_map(fn($x) => pdRs($x[0]) . " spent, {$x[2]} orders, " . ($x[0] ? round($x[1] / $x[0], 1) : 0) . 'x', array_slice($d('meta')['campaigns'] ?? [], 0, 12, true));
+    // Each campaign is judged against the average of all of them, so a plan cannot call a middling one a winner.
+    $mc = $d('meta')['campaigns'] ?? []; $sell = array_filter($mc, fn($k) => !preg_match('/lead/i', $k), ARRAY_FILTER_USE_KEY); $sp = array_sum(array_column($sell, 0)); $avg = $sp > 0 ? array_sum(array_column($sell, 1)) / $sp : 0;
+    $camp = []; foreach (array_slice($mc, 0, 12, true) as $k => $x) { $ret = $x[0] ? $x[1] / $x[0] : 0;
+        $camp[$k] = pdRs($x[0]) . " spent, {$x[2]} orders, " . round($ret, 1) . 'x' . (!isset($sell[$k]) ? ', for leads' : ($x[0] < $sp * 0.03 || $avg <= 0 ? ', too small to judge' : ($ret >= $avg * 1.15 && $x[2] >= 10 ? ', strong' : ($ret < $avg * 0.8 ? ', weak' : ', average')))); }
     return array_filter([
         'period' => isset($d('visits')['from']) ? $d('visits')['from'] . ' to ' . $d('visits')['to'] : null,
         'findings' => array_map(fn($f) => ['area' => $f['area'], 'problem' => $f['title'], 'number' => $f['number'], 'possible_fix' => $f['fix']] + ($f['impact'] ? ['about_rupees_in_4_weeks' => $f['impact']] : []), array_slice(pdFindings($s), 0, 12)),
@@ -342,7 +358,7 @@ function pdFacts(array $s): array {
         'new_and_returning' => array_map(fn($m) => "{$m['orders']} orders, average " . pdRs($m['aov']), $d('months')['who'] ?? []),
         'products_sold' => array_map(fn($p) => "{$p['orders']} orders, " . pdRs($p['sales']), array_slice($d('products')['products'] ?? [], 0, 8, true)), 'discount_codes' => array_map(fn($p) => "{$p['orders']} orders", $d('products')['codes'] ?? []),
         'carts_left_by_product' => array_slice($d('carts')['products'] ?? [], 0, 6, true), 'states' => array_map(fn($x) => "{$x[0]} orders", array_slice($d('places')['states'] ?? [], 0, 6, true)),
-        'meta_campaigns' => $camp, 'meta_buyers' => array_map(fn($x) => pdRs($x[0]) . " spent, {$x[2]} orders", array_slice(array_filter($d('meta')['people'] ?? [], fn($x) => $x[2] > 0), 0, 6, true)),
+        'meta_campaigns' => $camp, 'google_ads_last_90_days' => array_map(fn($x) => pdRs($x[0]) . " spent, {$x[2]} orders, " . ($x[0] ? round($x[1] / $x[0], 1) : 0) . "x, {$x[3]}, " . ($x[4] ? 'running' : 'paused'), array_slice($d('google')['campaigns'] ?? [], 0, 8, true)), 'meta_buyers' => array_map(fn($x) => pdRs($x[0]) . " spent, {$x[2]} orders", array_slice(array_filter($d('meta')['people'] ?? [], fn($x) => $x[2] > 0), 0, 6, true)),
         'store_searches' => array_slice($d('stock')['searches'] ?? [], 0, 8, true), 'return_reasons' => $d('stock')['returns'] ?? [],
         'website_pages' => array_map(fn($p) => $p['text'], $d('site')['pages'] ?? []), 'website_faults' => $d('site')['faults'] ?? [],
         'google_searches' => array_map(fn($x) => "seen {$x[1]}, clicks {$x[0]}, position {$x[2]}", array_slice($d('gsc')['queries'] ?? [], 0, 10, true)),
@@ -352,7 +368,7 @@ function pdFacts(array $s): array {
 /** For the screen: what is saved, how old it is, and what it says. */
 function pdOut(array $brand, float $target = 0, float $ads = 0): array {
     $b = pdBrand($brand); $s = pdLoad($brand['id']); $src = [];
-    foreach (['shopify' => 'Shopify', 'meta' => 'Meta Ads', 'ga4' => 'Google Analytics', 'gsc' => 'Search Console', 'clarity' => 'Clarity', 'site' => 'Website'] as $k => $n) $src[$k] = [$n, pdHas($b, $k)];
+    foreach (['shopify' => 'Shopify', 'meta' => 'Meta Ads', 'gads' => 'Google Ads', 'ga4' => 'Google Analytics', 'gsc' => 'Search Console', 'clarity' => 'Clarity', 'site' => 'Website'] as $k => $n) $src[$k] = [$n, pdHas($b, $k)];
     $err = []; foreach ($s as $p => $x) if ($x['error'] !== '' && isset(PD_NAMES[$p])) $err[PD_NAMES[$p]] = $x['error'];
     foreach ($s as $p => $x) if ($x['error'] === '' && !empty($x['data']['missed']) && isset(PD_NAMES[$p])) $err['Part of ' . PD_NAMES[$p]] = $x['data']['missed'];
     $at = array_filter(array_map(fn($x) => $x['at'], array_intersect_key($s, PD_PARTS)));

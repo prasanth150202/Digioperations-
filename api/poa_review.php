@@ -47,19 +47,6 @@ function poaFitBudget(array $rows, float $total): array {
     unset($r); $big = array_search(max(array_column($rows, 'budget')), array_column($rows, 'budget'), true); $rows[$big]['budget'] += (int)round($total - array_sum(array_column($rows, 'budget')));
     return $rows;
 }
-/** What the money can carry: the return on last month's extra spend, the most an order may cost, and break-even from product costs. */
-function poaMoney(string $brandId, string $month, array $saved, array $in, array $chosen): array {
-    $o = ['ad_spend' => array_sum($in['budgets']['ads'])]; $a = poaBudgetMonth($brandId, $p = poaPrevMonth($month)); $b = poaBudgetMonth($brandId, poaPrevMonth($p));
-    if ($a && $b && $b['spend'] >= 1000 && $a['spend'] >= $b['spend'] * 1.2 && $a['sales'] > $b['sales'])
-        $o += ['extra_spend' => $a['spend'] - $b['spend'], 'extra_sales' => $a['sales'] - $b['sales'], 'extra_return' => round(($a['sales'] - $b['sales']) / ($a['spend'] - $b['spend']), 2)];
-    $real = pdReality($saved, $in['targets']['revenue'], $o['ad_spend']); if ($real) $o['order_value'] = $real['aov'];
-    if (isset($o['extra_return'], $o['order_value'])) $o['most_an_order_may_cost'] = (int)round($o['order_value'] / $o['extra_return'], -1);
-    $no = array_values(array_filter($chosen, fn($c) => $c['cost'] <= 0 || $c['price'] <= $c['cost']));
-    if ($no) $o['cost_missing'] = array_column($no, 'name');
-    elseif ($chosen) { $w = fn($c) => $c['budget'] ?: 1; $o['break_even_return'] = round(array_sum(array_map(fn($c) => $w($c) * $c['price'], $chosen)) / array_sum(array_map(fn($c) => $w($c) * ($c['price'] - $c['cost']), $chosen)), 2); }
-    return $o;
-}
-
 function poaReviewLoad(string $brandId, string $month): array {
     $r = dbGet('SELECT data_json FROM poa_data WHERE brand_id=? AND part=?', [$brandId, "review:$month"]);
     $d = json_decode($r['data_json'] ?? '', true) ?: [];
@@ -182,8 +169,7 @@ function poaReviewPrompt(array $facts, array $want, int $angles): string {
     }
     if (in_array('channels', $want, true)) {
         $shape['channels'] = [['name' => 'Meta, Google, WhatsApp or another ad channel', 'budget' => 'whole rupees, digits only', 'job' => 'what this money does, in 20 words or fewer', 'rule' => 'when to stop, move or add money, in 20 words or fewer']];
-        $rules[] = 'channels: share facts.limits.ad_spend, exactly, between 1 and 4 channels. The channel with the best record keeps 80 to 90 percent, because splitting too much lowers the total return. Add others only as small tests, each with a reason in the facts: Google for people who already search for this kind of product, WhatsApp only when there are unfinished checkouts or buyers to bring back.'
-            . ' Leave out a channel whose traffic hardly buys. A website is not a channel. In rule, a test spends about a third first, and goes on only when an order costs less than facts.limits.most_an_order_may_cost; when that figure is not given, compare it with the main channel. Google must count orders from searches for the brand name apart. Use no other thresholds.';
+        $rules[] = poaChannelRules($facts['limits']);
     }
     if (in_array('angles', $want, true)) {
         $names = implode(' | ', array_column($facts['products'], 'name'));
