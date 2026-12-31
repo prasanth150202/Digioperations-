@@ -1,5 +1,5 @@
 'use strict';
-// Monthly plan of action: brand profile → products → what the data says → monthly inputs → plan (api/poa.php).
+// Monthly plan of action: brand profile → products → what the data says → monthly inputs → approvals → plan (api/poa.php).
 // Fields carry data-p, the path of their value in POA (for example "profile.tone"); poaEdit() writes it.
 
 const POA = { brand: '', month: '', step: 1, tab: 'overview', ctx: null, dirty: {}, busy: '', open: {}, pick: {}, missing: null, notes: '', load: 0, pull: '' };
@@ -22,7 +22,7 @@ function initPoaPage() {
 }
 
 async function poaLoad(step) {
-  POA.ctx = null; POA.dirty = {}; POA.missing = null; POA.pick = {}; POA.open = {}; POA.notes = '';
+  POA.ctx = null; POA.dirty = {}; POA.missing = null; POA.pick = {}; POA.open = {}; POA.notes = ''; POA.hold = null;
   if (!POA.brand) return poaDraw();
   const n = ++POA.load; poaDraw();
   try {
@@ -30,7 +30,7 @@ async function poaLoad(step) {
     if (n !== POA.load || !c) return;
     POA.ctx = c; c.inputs ||= poaNewInputs(c); poaSyncInputs();
     if (c.poa?.old) c.poa = null;   // sample-text plans open from History only
-    POA.step = step || (c.poa ? 5 : c.profile_status !== 'approved' ? 1 : c.products.some(p => p.status === 'approved') ? 3 : 2);
+    POA.step = step || (c.poa ? 6 : poaHasReview(c.review) ? 5 : c.profile_status !== 'approved' ? 1 : c.products.some(p => p.status === 'approved') ? 3 : 2);
     if (c.data.due) setTimeout(poaPull, 300);
     POA.tab = 'overview';
   } catch (e) { if (n === POA.load) POA.ctx = { error: e.message }; }
@@ -69,10 +69,12 @@ function poaDraw() {
   else {
     const ap = c.products.filter(p => p.status === 'approved').length, on = c.inputs.products.filter(p => p.role !== 'Skip').length;
     const steps = [['Brand profile', c.profile_status === 'approved' ? 'Approved' : c.profile_status === 'draft' ? 'Draft, not approved' : 'Not started', c.profile_status === 'approved'],
-      ['Products', c.products.length ? `${ap} ready to use` : 'None yet', ap > 0], ['Data', c.data.at ? poaAgo(c.data.at).replace('Data from ', '') : 'No data yet', !!c.data.at], ['Monthly inputs', on ? `${on} product${on > 1 ? 's' : ''} this month` : 'Not filled', on > 0 && c.inputs.targets.revenue > 0 && c.inputs.languages.length > 0],
+      ['Products', c.products.length ? `${ap} ready to use` : 'None yet', ap > 0], ['Data', c.data.at ? poaAgo(c.data.at).replace('Data from ', '') : 'No data yet', !!c.data.at], ['Monthly inputs', on ? `${on} product${on > 1 ? 's' : ''} this month` : 'Not filled', on > 0 && c.inputs.targets.revenue > 0],
+      ['Approve', poaLeft().length ? `${POA_PARTS.length - poaLeft().length} of ${POA_PARTS.length} approved` : 'All approved', !poaLeft().length],
       ['Plan', c.poa ? (c.poa.old ? 'Old version' : 'Ready to edit') : 'Not generated', !!c.poa && !c.poa.old]];
+    const un = poaUnsaved(true).map(x => x[1]); steps.forEach((s, i) => { if (un.includes(i + 1)) s[1] = 'Changes not saved'; });
     body = `<div class="poa-steps">${steps.map(([t, s, ok], i) => `<button class="poa-step${POA.step === i + 1 ? ' on' : ''}${ok ? ' ok' : ''}" onclick="poaGo(${i + 1})"><i>${ok ? '✓' : i + 1}</i><span>${t}<small>${s}</small></span></button>`).join('')}</div>`
-      + (POA.busy ? `<div class="poa-note"><span class="spinner"></span> ${poaH(POA.busy)}</div>` : '') + [poaProfileView, poaProductsView, poaDataView, poaInputsView, poaPlanView][POA.step - 1]();
+      + (POA.busy ? `<div class="poa-note"><span class="spinner"></span> ${poaH(POA.busy)}</div>` : '') + poaHoldNote() + [poaProfileView, poaProductsView, poaDataView, poaInputsView, poaApproveView, poaPlanView][POA.step - 1]();
   }
   el.innerHTML = `<div class="poa">${head}${body}</div>`;
   if (POA.busy) el.querySelectorAll('.poa .btn:not([data-live])').forEach(b => { b.disabled = true; });
@@ -94,6 +96,7 @@ document.addEventListener('input', e => {
   if (!p || !el.closest('#page-poa') || !POA.ctx) return;
   const k = poaPath(p), last = k.pop(), o = k.reduce((a, x) => a[x] ??= {}, POA.ctx);
   o[last] = el.type === 'checkbox' ? el.checked : el.dataset.num ? Number(el.value.replace(/[^\d.]/g, '')) || 0 : el.dataset.list ? el.value.split(',').map(s => s.trim()).filter(Boolean) : el.value;
+  if (k[0] === 'review') { poaTouch(k[1]); return; }
   POA.dirty[k[0] || last] = 1;
   if (k[0] === 'products') POA.dirty['product' + k[1]] = 1;
   const s = document.getElementById('poa-state'); if (s) s.textContent = 'Changes not saved';
@@ -108,6 +111,38 @@ async function poaRun(msg, fn) {
   try { await fn(); } catch (e) { showToast(e.message, 'error'); POA.err = e.message; connRetry(() => poaRun(msg, fn)); }
   POA.busy = '';
   if (brand === POA.brand) poaDraw();
+}
+
+/** A product someone added but never filled in: nothing to save. */
+const poaBlank = p => !p.id && !p.name.trim() && !p.details.personas.length && !Object.values(p.details).some(v => v && !Array.isArray(v));
+/** Edits on other steps that are not saved yet: [what it is, step]. Monthly inputs save themselves on the way to the plan. */
+function poaUnsaved(all) {
+  const c = POA.ctx, o = [], d = POA.dirty; if (!c || c.error) return o;
+  if (d.profile) o.push(['Brand profile', 1]);
+  c.products.forEach((p, i) => { if (d['product' + i] && !poaBlank(p) || !p.id && !poaBlank(p)) o.push([`Products: ${p.name || 'new product'}`, 2]); });
+  if (d.data) o.push(['Competitors, in Data', 3]);
+  if (all && d.inputs) o.push(['Monthly inputs', 4]);
+  if (all && Object.keys(d).some(k => k.startsWith('review_'))) o.push(['Approve', 5]);
+  if (d.poa) o.push(['The open plan', 6]);
+  return o;
+}
+/** Go on when everything is saved; otherwise say what is not, with one button that saves it and goes on. */
+function poaWhenSaved(next) { if (POA.busy) return; if (!poaUnsaved().length) { POA.hold = null; return next(); } POA.hold = next; poaDraw(); document.getElementById('page-poa').scrollTop = 0; }
+function poaHoldNote() {
+  const l = POA.hold ? poaUnsaved() : []; if (!l.length) { POA.hold = null; return ''; }
+  return `<div class="poa-note warn" role="alert"><b>These changes are not saved yet:</b><ul>${l.map(([t, s]) => `<li>${poaH(t)} <button class="btn sm" onclick="poaGo(${s})">Look at it</button></li>`).join('')}</ul><div class="poa-acts" style="margin-top:10px"><button class="btn primary" onclick="poaSaveRest()">Save and continue</button><button class="btn" onclick="POA.hold=null;poaDraw()">Not now</button></div></div>`;
+}
+async function poaSaveRest() {
+  const next = POA.hold; let ok = false;
+  await poaRun('Saving…', async () => {
+    const c = POA.ctx, d = POA.dirty;
+    if (d.profile) { const r = await poaPost('save_profile', { profile: c.profile, approve: c.profile_status === 'approved' }); c.profile = r.profile; c.profile_status = r.status; delete d.profile; poaSyncInputs(); }
+    for (let i; (i = c.products.findIndex((p, n) => !poaBlank(p) && (d['product' + n] || !p.id))) >= 0;) { const p = c.products[i]; poaTakeProducts((await poaPost('save_product', { product: p, approve: p.status === 'approved' })).products, i); }
+    if (d.data) { c.data.competitors = (await poaPost('save_competitors', { list: c.data.competitors.list })).competitors; delete d.data; }
+    if (d.poa) await poaStorePlan();
+    ok = true;
+  });
+  if (ok && next) { POA.hold = null; next(); }
 }
 
 // ── Step 1 ───────────────────────────────────────────────────
@@ -193,7 +228,12 @@ function poaSaveProduct(i, approve) {
 }
 function poaDeleteProduct(i) {
   const p = POA.ctx.products[i];
-  if (!p.id) { POA.ctx.products.splice(i, 1); return poaDraw(); }
+  if (!p.id) {   // the marks for unsaved products go by position, so set them again without this one
+    const l = POA.ctx.products, had = l.filter((x, n) => n !== i && POA.dirty['product' + n]);
+    Object.keys(POA.dirty).filter(k => k.startsWith('product')).forEach(k => delete POA.dirty[k]); delete POA.open['new' + i];
+    l.splice(i, 1); l.forEach((x, n) => { if (!x.id) POA.open['new' + n] = true; if (had.includes(x)) POA.dirty.products = POA.dirty['product' + n] = 1; });
+    return poaDraw();
+  }
   if (!confirm(`Delete ${p.name} and its personas from POA? Plans already made keep it.`)) return;
   poaRun('Deleting…', async () => { const r = await poaPost('delete_product', { id: p.id }); poaTakeProducts(r.products, i); delete POA.pick[p.id]; });
 }
@@ -269,9 +309,9 @@ function poaSaveCompetitors() { poaRun('Saving…', async () => { POA.ctx.data.c
 
 // ── Step 4 ───────────────────────────────────────────────────
 function poaInputsView() {
-  const c = POA.ctx, i = c.inputs, pv = c.previous, tabs = c.profile.tabs, lg = Array.isArray(c.data.languages) ? {} : c.data.languages, roles = c.dropdowns.team_roles || [];
+  const c = POA.ctx, i = c.inputs, pv = c.previous, tabs = c.profile.tabs, roles = c.dropdowns.team_roles || [];
   const list = i.products.map((x, n) => [x, n, c.products.find(q => q.id === x.id)]), show = list.filter(([x, , p]) => p.status === 'approved' || x.role !== 'Skip'), hid = list.length - show.length;
-  return poaGuide('Fill the parts below for this month, then generate. Fields marked * are needed.') + `${POA.missing?.length ? `<div class="poa-note warn"><b>Before generating:</b><ul>${POA.missing.map(m => `<li>${poaH(m)}</li>`).join('')}</ul></div>` : ''}
+  return poaGuide('Fill the parts below for this month. Next, you approve what the plan is built from. Fields marked * are needed.') + `${POA.missing?.length ? `<div class="poa-note warn"><b>Before generating:</b><ul>${POA.missing.map(m => `<li>${poaH(m)}</li>`).join('')}</ul></div>` : ''}
     <div class="card"><h3>1. Targets for ${poaMon(POA.month)}</h3><p class="hint">${c.budget?.revenue ? 'Started from the Budget Tracker.' : 'The Budget Tracker has no target for this month, so enter it here.'}${pv ? ` Last month: sales ${poaRs(pv.sales)}, ad spend ${poaRs(pv.spend)}${pv.actual_roas ? `, ROAS ${pv.actual_roas}x` : ''}.` : ''}</p>
       <div class="poa-grid s">${poaField('inputs.targets.revenue', 'Revenue (₹)', { type: 'num', need: 1 })}${poaField('inputs.targets.roas', 'ROAS', { type: 'num', need: 1 })}${poaField('inputs.targets.cpa', 'Cost per order (₹)', { type: 'num' })}${poaField('inputs.targets.aov', 'Average order value (₹)', { type: 'num' })}${poaField('inputs.goal', 'Goal this month', { options: POA_GOALS })}</div></div>
     <div class="card"><h3>2. Budgets</h3><p class="hint">Ad spend by channel comes from the channels in the brand profile. Creator budgets are separate from ad spend.</p>
@@ -283,15 +323,13 @@ function poaInputsView() {
         return `<tr><td class="plain"><b>${poaH(p.name)}</b>${p.status !== 'approved' ? '<br><span class="pill warn">Not approved</span>' : ''}</td><td><select aria-label="Role of ${poaH(p.name)}" data-p="inputs.products.${n}.role" onchange="poaDraw()">${Object.keys(POA_ROLE_HELP).map(r => `<option value="${r}"${r === x.role ? ' selected' : ''}>${r}: ${POA_ROLE_HELP[r]}</option>`).join('')}</select></td>
           <td class="plain">${off ? '' : p.details.personas.map((q, m) => `<label class="poa-chk"><input type="checkbox" onchange="poaPickPersona(${n},${m},this.checked)"${x.personas.includes(q.name) ? ' checked' : ''}>${poaH(q.name)}</label>`).join('') || 'None yet'}</td>
           <td>${off ? '' : `<input aria-label="Ad budget of ${poaH(p.name)}" data-num="1" inputmode="decimal" data-p="inputs.products.${n}.budget" value="${x.budget || ''}">`}</td><td class="long"><input aria-label="Note for ${poaH(p.name)}" data-p="inputs.products.${n}.note" value="${poaH(x.note)}"></td></tr>`; }).join('')}</tbody></table></div>${hid ? `<p class="hint" style="margin:10px 0 0">${hid} other product${hid > 1 ? 's are' : ' is'} not approved, so not shown. Approve in step 2 to use ${hid > 1 ? 'them' : 'it'}.</p>` : ''}` : '<p>No approved products yet. <button class="btn sm" onclick="poaGo(2)">Go to Products</button></p>'}</div>
-    <div class="card"><h3>4. Languages and angles *</h3><p class="hint">${Object.keys(lg).length ? `Orders in the last 8 weeks came from states where people mainly speak ${Object.entries(lg).map(([k, n]) => `${k} (${n}%)`).join(', ')}. Choose only what you can make well.` : 'Choose only what you can make well this month.'}</p>
-      <div>${c.languages.map(l => `<label class="poa-chk"><input type="checkbox" onchange="poaLang('${l}',this.checked)"${i.languages.includes(l) ? ' checked' : ''}>${l}${lg[l] ? ` <b class="poa-imp">${lg[l]}%</b>` : ''}</label>`).join('')}</div>
+    <div class="card"><h3>4. How many angles</h3><p class="hint">Choose what your team can make this month. You approve the angles and languages in the next step.</p>
       <div class="field" style="max-width:340px;margin-top:8px"><label for="poa-ang">Creative angles this month</label><select id="poa-ang" onchange="POA.ctx.inputs.angles=+this.value;POA.dirty.inputs=1">${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}"${n === i.angles ? ' selected' : ''}>${n} (${n * 6} pieces)</option>`).join('')}</select><div class="field-hint">Each angle gets a UGC, an influencer, a brand shoot and 3 creatives.</div></div></div>
     <div class="card"><h3>5. What is happening this month</h3><p class="hint">Specific notes give a specific plan.</p>
       <div class="poa-grid">${poaField('inputs.offer', 'Offer', { long: 1, hint: 'Leave empty if there is none' })}${poaField('inputs.discount_cap', 'Discount limit', { long: 1, hint: 'e.g. 15%, never on new launches' })}${poaField('inputs.problems', 'Problems seen, with numbers', { long: 1, hint: 'Only what the data step does not show' })}${poaField('inputs.fixes', 'Fixes you want', { long: 1 })}${poaField('inputs.notes', 'Anything else', { long: 1, hint: 'Festivals, stock dates, founder requests' })}</div></div>
     ${poaFold('team', '6. Team (optional)', Object.values(i.team).filter(Boolean).map(poaH).join(', ') || 'Fill only the roles working on this brand.', `<div class="poa-grid s">${roles.map(r => poaField(`inputs.team[${r}]`, r)).join('')}</div>`)}
-    <div class="poa-bar"><span class="sp" id="poa-state">${POA.dirty.inputs ? 'Changes not saved' : ''}</span><button class="btn" onclick="poaSaveInputs()">Save inputs</button><button class="btn primary" onclick="poaGenerate()">${c.poa ? 'Generate a new plan' : 'Generate plan'}</button></div>`;
+    <div class="poa-bar"><span class="sp" id="poa-state">${POA.dirty.inputs ? 'Changes not saved' : ''}</span><button class="btn" onclick="poaSaveInputs()">Save inputs</button><button class="btn primary" onclick="poaToApprove()">${poaHasReview(c.review) ? 'Next: Approve' : 'Next: Get suggestions'}</button></div>`;
 }
-function poaLang(l, on) { const i = POA.ctx.inputs; i.languages = i.languages.filter(x => x !== l).concat(on ? [l] : []); POA.dirty.inputs = 1; const s = document.getElementById('poa-state'); if (s) s.textContent = 'Changes not saved'; }
 function poaPickPersona(n, m, on) { const x = POA.ctx.inputs.products[n], name = POA.ctx.products.find(p => p.id === x.id).details.personas[m].name; x.personas = x.personas.filter(q => q !== name).concat(on ? [name] : []); POA.dirty.inputs = 1; const t = document.getElementById('poa-totals'); if (t) t.innerHTML = poaTotals(); }
 function poaTotals() {
   const c = POA.ctx, i = c.inputs, b = i.budgets, t = i.targets, tabs = c.profile.tabs, ads = poaSum(b.ads);
@@ -304,19 +342,103 @@ function poaTotals() {
   if (test.length && t.cpa && tests > fit) w.push(`The test budget of ${poaRs(tb)} can carry ${fit} test${fit === 1 ? '' : 's'} at 10 orders each, but ${tests} ${tests === 1 ? 'is' : 'are'} planned`);
   return `<div class="poa-note">Ad spend <b>${poaRs(ads)}</b> · Total budget <b>${poaRs(all)}</b>${ads && t.revenue ? ` · ROAS on ads <b>${(t.revenue / ads).toFixed(1)}x</b> · Return on total budget <b>${(t.revenue / all).toFixed(1)}x</b>` : ''}</div>${w.length ? `<div class="poa-note warn"><ul>${w.map(x => `<li>${x}</li>`).join('')}</ul></div>` : ''}`;
 }
-async function poaStoreInputs() { const r = await poaPost('save_inputs', { month: POA.month, inputs: POA.ctx.inputs }); POA.ctx.inputs = r.inputs; POA.missing = r.missing; delete POA.dirty.inputs; poaSyncInputs(); return r.missing; }
+async function poaStoreInputs() { const r = await poaPost('save_inputs', { month: POA.month, inputs: POA.ctx.inputs }); POA.ctx.inputs = r.inputs; POA.missing = r.missing; delete POA.dirty.inputs; poaTakeReview(r.review); poaSyncInputs(); return r.missing; }
 function poaSaveInputs() { poaRun('Saving…', async () => { await poaStoreInputs(); showToast('Inputs saved'); }); }
 
-// ── Step 5 ───────────────────────────────────────────────────
+// ── Step 5: approvals ────────────────────────────────────────
+const POA_PARTS = [['problems', 'Current problems', 'The plan works on these and nothing else. Biggest effect on sales first.'], ['languages', 'Languages', 'Choose only what you can make well.'], ['theme', 'Monthly theme', 'One idea that joins the whole month.'],
+  ['days', 'Special days', 'Only days that suit this brand and the places its orders come from. It is fine to have none.'], ['angles', 'Angles', 'Each one is a reason to buy, and gets 6 creatives. Link a day only when it helps this buyer.'], ['creatives', 'Creatives', 'What will be made for each angle. Full scripts are written after you approve.']];
+const poaHasReview = r => !!(r.problems.length || r.angles.length || r.theme.name);
+const poaIsOk = k => !!POA.ctx.review.ok[k] && !POA.dirty['review_' + k];
+const poaLeft = () => POA_PARTS.filter(([k]) => !poaIsOk(k));
+/** An edited part has to be approved again. */
+function poaTouch(k, draw) {
+  POA.dirty['review_' + k] = 1; if (draw) return poaDraw();
+  const s = document.getElementById('poa-ok-' + k); if (s) { s.className = 'pill warn'; s.textContent = 'Changed, approve again'; }
+  const b = document.getElementById('poa-okb-' + k); if (b) { b.textContent = 'Approve'; b.classList.add('primary'); }
+  const g = document.getElementById('poa-gen'); if (g) g.disabled = true;
+}
+/** Take the saved approvals but keep parts being edited here. */
+function poaTakeReview(r, done = []) {
+  const old = POA.ctx.review; done.forEach(k => delete POA.dirty['review_' + k]);
+  POA_PARTS.forEach(([k]) => { if (POA.dirty['review_' + k]) r[k] = old[k]; });
+  POA.ctx.review = r;
+}
+function poaToApprove() {
+  poaWhenSaved(() => poaRun('Checking your inputs…', async () => {
+    if ((await poaStoreInputs()).length) { document.getElementById('page-poa').scrollTop = 0; return showToast('A few things are still needed', 'error'); }
+    POA.step = 5; document.getElementById('page-poa').scrollTop = 0;
+    if (!poaHasReview(POA.ctx.review)) await poaDraftParts(['problems', 'theme', 'days', 'angles']);
+  }));
+}
+async function poaDraftParts(parts) {
+  POA.busy = parts[0] === 'creatives' ? 'Suggesting the creatives. This can take a minute.' : 'Suggesting from your data and notes. This can take a minute.'; poaDraw();
+  poaTakeReview((await poaPost('draft_review', { month: POA.month, parts })).review, parts); showToast('Suggestions ready. Correct them, then approve.');
+}
+function poaSuggest(k) {
+  const v = POA.ctx.review[k], has = Array.isArray(v) ? v.length : v.name;
+  if (has && !confirm(`This replaces the ${POA_PARTS.find(x => x[0] === k)[1].toLowerCase()} shown here, and you approve them again. Continue?`)) return;
+  if (POA.dirty.inputs) return poaRun('Saving…', async () => { if ((await poaStoreInputs()).length) { POA.step = 4; return showToast('A few things are still needed', 'error'); } await poaDraftParts([k]); });
+  poaRun('Suggesting…', () => poaDraftParts([k]));
+}
+function poaApprove(k) { poaRun('Saving your approval…', async () => { poaTakeReview((await poaPost('approve_review', { month: POA.month, part: k, value: POA.ctx.review[k] })).review, [k]); showToast(POA_PARTS.find(x => x[0] === k)[1] + ' approved'); }); }
+function poaRevAdd(k) { POA.ctx.review[k].push({ problems: { title: '', number: '', fix: '' }, days: { name: '', date: '', why: '', campaign: '' }, angles: { product: '', persona: '', angle: '', day: '', reason: '' } }[k]); poaTouch(k, true); }
+function poaRevDel(k, i) { POA.ctx.review[k].splice(i, 1); poaTouch(k, true); }
+function poaRevDay(i) { const d = POA.ctx.review.calendar[i]; POA.ctx.review.days.push({ name: d.name, date: d.date, check: d.check, why: '', campaign: '' }); poaTouch('days', true); }
+function poaRevLang(l, on) { const r = POA.ctx.review; r.languages = r.languages.filter(x => x !== l).concat(on ? [l] : []); poaTouch('languages', true); }
+/** Things in the inputs that do not fit each other or the data. They never stop the plan. */
+function poaChecks() {
+  const c = POA.ctx, i = c.inputs, t = i.targets, r = c.data.reality, ads = poaSum(i.budgets.ads), w = [], on = i.products.filter(p => p.role !== 'Skip'), name = p => c.products.find(x => x.id === p.id)?.name || '';
+  if (r?.roas && ads * r.roas < t.revenue * 0.95) w.push(`${poaRs(ads)} on ads brings about ${poaRs(ads * r.roas)} at today's ${r.roas}x return, but the target is ${poaRs(t.revenue)}.`);
+  const said = [...new Set([c.profile.primary_kpi, i.notes].flatMap(s => String(s || '').split(/\n/)).filter(l => !/current|now|last|was/i.test(l)).map(l => (l.match(/ROAS\D{0,12}(\d+(?:\.\d+)?)/i) || l.match(/(\d+(?:\.\d+)?)\s*x\s*ROAS/i) || [])[1]).filter(Boolean).map(Number))].filter(n => n !== t.roas);
+  if (said.length && t.roas) w.push(`The ROAS target here is ${t.roas}x, but your notes or the brand profile say ${said.join('x and ')}x.`);
+  const given = on.reduce((a, p) => a + (p.budget || 0), 0); if (given && ads && given < ads * 0.98) w.push(`${poaRs(ads - given)} of the ad budget is not given to any product.`);
+  const f = c.data.findings, co = f.find(x => x.key === 'checkout'); if (co && c.review.problems.length && !c.review.problems.some(p => /check\s?out/i.test(p.title + p.number + p.fix))) w.push(`Checkout is not in your current problems. ${co.number}`);
+  on.forEach(p => { const x = f.find(q => q.key === 'view:' + name(p)); if (x) w.push(`${x.number} It has ${poaRs(p.budget)} of ad budget: check its product page first.`); });
+  const lg = Array.isArray(c.data.languages) ? {} : c.data.languages, miss = Object.entries(lg).filter(([l, n]) => n >= 10 && !c.review.languages.includes(l)); if (miss.length) w.push(`Not chosen, but brings orders: ${miss.map(([l, n]) => `${l} (${n}%)`).join(', ')}.`);
+  if (c.review.angles.length) { const no = on.map(name).filter(n => !c.review.angles.some(a => a.product === n)); if (no.length) w.push(`No angle for: ${no.join(', ')}.`); }
+  if (!c.profile.proof) w.push('The brand profile has no proof (reviews, tests, certificates), so scripts have little to build trust with.');
+  if (c.profile.tabs.competitors && !c.data.competitors.list.some(x => x.ok)) w.push('No competitor is ticked in Data, so the Competitors tab will be empty.');
+  return w;
+}
+function poaApproveView() {
+  const c = POA.ctx, r = c.review, left = poaLeft(), lg = Array.isArray(c.data.languages) ? {} : c.data.languages, on = c.inputs.products.filter(p => p.role !== 'Skip'), prods = on.map(p => c.products.find(x => x.id === p.id)).filter(Boolean), checks = poaChecks();
+  const T = (k, i, f, l, rows = 2) => `<textarea rows="${rows}" data-p="review.${k}.${i}.${f}" aria-label="${l}, row ${i + 1}">${poaH(r[k][i][f])}</textarea>`;
+  const S = (k, i, f, l, opts, v, extra = '') => `<select data-p="review.${k}.${i}.${f}" aria-label="${l}, row ${i + 1}"${extra}><option value="">${f === 'day' ? 'No special day' : 'Choose'}</option>${[...new Set([...opts, ...(v ? [v] : [])])].map(o => `<option${o === v ? ' selected' : ''}>${poaH(o)}</option>`).join('')}</select>`;
+  const X = (k, i) => `<td class="x"><button class="poa-x" aria-label="Remove row ${i + 1}" onclick="poaRevDel('${k}',${i})">✕</button></td>`;
+  const tab = (heads, rows) => rows.length ? `<div class="poa-tw"><table class="poa-t rev"><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<p class="hint">Nothing here yet.</p>';
+  const add = (k, t) => `<button class="btn sm" onclick="poaRevAdd('${k}')">${t}</button>`, early = ['languages', 'theme', 'days', 'angles'].filter(k => !poaIsOk(k)).map(k => POA_PARTS.find(x => x[0] === k)[1].toLowerCase());
+  const body = {
+    problems: () => tab(['Problem', 'Number that shows it', 'What we do', ''], r.problems.map((x, i) => `<tr${x._flag ? ' class="flag"' : ''}><td class="long">${T('problems', i, 'title', 'Problem')}</td><td class="long">${T('problems', i, 'number', 'Number')}</td><td class="long">${T('problems', i, 'fix', 'What we do')}</td>${X('problems', i)}</tr>${x._flag ? `<tr class="why"><td colspan="4">${poaH(x._flag)}. Check it before you approve.</td></tr>` : ''}`)) + `<div class="poa-acts">${add('problems', 'Add a problem')}</div>`,
+    languages: () => `<p class="hint">${Object.keys(lg).length ? `Orders in the last 8 weeks came from states where people mainly speak ${Object.entries(lg).map(([k, n]) => `${k} (${n}%)`).join(', ')}.` : 'There is no order data by state yet.'}</p>${c.languages.map(l => `<label class="poa-chk"><input type="checkbox" onchange="poaRevLang('${l}',this.checked)"${r.languages.includes(l) ? ' checked' : ''}>${l}${lg[l] ? ` <b class="poa-imp">${lg[l]}%</b>` : ''}</label>`).join('')}`,
+    theme: () => `<div class="poa-grid">${poaField('review.theme.name', 'Theme', { long: 1 })}${poaField('review.theme.why', 'Why this theme', { long: 1 })}</div>`,
+    days: () => tab(['Day', 'Date', 'Why it suits this brand', 'What we run', ''], r.days.map((x, i) => `<tr><td>${T('days', i, 'name', 'Day', 1)}</td><td><input type="date" data-p="review.days.${i}.date" aria-label="Date, row ${i + 1}" value="${poaH(x.date)}">${x.check ? '<span class="poa-seen">Check this date</span>' : ''}</td><td class="long">${T('days', i, 'why', 'Why')}</td><td class="long">${T('days', i, 'campaign', 'What we run')}</td>${X('days', i)}</tr>`))
+      + `<div class="poa-acts">${r.calendar.map((d, i) => r.days.some(x => x.name === d.name) ? '' : `<button class="btn sm" onclick="poaRevDay(${i})">Add ${poaH(d.name)}, ${new Date(d.date + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</button>`).join('')}${add('days', 'Add another day')}</div>`,
+    angles: () => tab(['Product', 'Persona', 'Angle', 'Special day', 'Why this angle', ''], r.angles.map((x, i) => { const p = prods.find(q => q.name === x.product), pick = on.find(q => q.id === p?.id)?.personas || [];
+      return `<tr><td class="long">${S('angles', i, 'product', 'Product', prods.map(q => q.name), x.product, ` onchange="POA.ctx.review.angles[${i}].persona='';poaDraw()"`)}</td><td>${S('angles', i, 'persona', 'Persona', (p?.details.personas || []).map(q => q.name).filter(n => !pick.length || pick.includes(n)), x.persona)}</td><td>${T('angles', i, 'angle', 'Angle')}</td><td>${S('angles', i, 'day', 'Special day', r.days.map(d => d.name).filter(Boolean), x.day)}</td><td class="long">${T('angles', i, 'reason', 'Why')}</td>${X('angles', i)}</tr>`; }))
+      + `<div class="poa-acts">${r.angles.length < 6 ? add('angles', 'Add an angle') : ''}</div>`,
+    creatives: () => early.length ? `<p class="hint">First approve: ${early.join(', ')}. The creatives follow from them.</p>` : r.creatives.length ? r.angles.map((a, n) => `<h4>${n + 1}. ${poaH(a.angle)} <span class="pill">${poaH(a.product)}</span>${a.day ? ` <span class="pill good">${poaH(a.day)}</span>` : ''}</h4>` + tab(['Type', 'Language', 'Hook and picture'], r.creatives.map((x, i) => x.n !== n + 1 ? '' : `<tr><td class="plain">${poaH(x.type)}</td><td>${S('creatives', i, 'language', 'Language', r.languages, x.language)}</td><td class="long wide">${T('creatives', i, 'idea', 'Idea')}</td></tr>`))).join('') : '<p class="hint">Press Suggest with AI to get 6 pieces for each approved angle.</p>',
+  };
+  return (poaHasReview(r) ? '' : `<div class="poa-guide"><span>AI can suggest the problems, theme, special days and angles from your data and notes. You correct and approve them.</span><button class="btn primary" onclick="poaToApprove()">Get suggestions</button></div>`)
+    + poaGuide(left.length ? 'Check each part, correct it, then approve it. The plan is written only when all are approved.' : 'Everything is approved. You can write the plan.')
+    + (checks.length ? `<div class="poa-note warn"><b>Worth checking first:</b><ul>${checks.map(x => `<li>${poaH(x)}</li>`).join('')}</ul><button class="btn sm" style="margin-top:8px" onclick="poaGo(4)">Change monthly inputs</button></div>` : '')
+    + POA_PARTS.map(([k, t, h], n) => { const ok = poaIsOk(k), o = r.ok[k], wait = k === 'creatives' && early.length, none = !(Array.isArray(r[k]) ? r[k].length : r[k].name), empty = k === 'creatives' && none;
+      return `<div class="card"><div class="poa-top" style="justify-content:space-between"><h3>${n + 1}. ${t}</h3><span class="pill ${ok ? 'good' : 'warn'}" id="poa-ok-${k}">${ok ? `Approved${o.by ? ' by ' + poaH(o.by) : ''}` : POA.dirty['review_' + k] ? 'Changed, approve again' : 'Not approved'}</span></div><p class="hint">${h}</p>
+      ${!ok && r.gaps[k] && !/^Approve the /.test(r.gaps[k]) ? `<div class="poa-note warn">${poaH(r.gaps[k])}</div>` : ''}${body[k]()}
+      <div class="poa-acts">${k === 'languages' || wait ? '' : `<button class="btn${empty ? ' primary' : ''}" onclick="poaSuggest('${k}')">${none ? 'Suggest with AI' : 'Suggest again'}</button>`}${wait || empty ? '' : `<button class="btn${ok ? '' : ' primary'}" id="poa-okb-${k}" onclick="poaApprove('${k}')">${ok ? 'Approve again' : 'Approve'}</button>`}</div></div>`; }).join('')
+    + `<div class="poa-bar"><span class="sp">${left.length ? 'Still to approve: ' + left.map(x => x[1].toLowerCase()).join(', ') : 'All approved'}</span><button class="btn primary" id="poa-gen" onclick="poaGenerate()"${left.length ? ' disabled' : ''}>${c.poa ? 'Generate a new plan' : 'Generate plan'}</button></div>`;
+}
+
+// ── Step 6 ───────────────────────────────────────────────────
 /** Which tabs to ask for together. The first call writes the messages the others build on. */
 function poaParts(p) { const has = p.tabs, g = [['overview', 'communication'], ['creative'], ['website', 'retention', 'competitors']]; return g.map(x => x.filter(t => t === 'overview' || has[t])).filter(x => x.length); }
 function poaGenerate() {
-  if (Object.keys(POA.dirty).some(k => k !== 'inputs')) return showToast('Save your other changes first', 'error');
-  poaRun('Checking your inputs…', async () => {
-    if ((await poaStoreInputs()).length) { document.getElementById('page-poa').scrollTop = 0; return showToast('A few things are still needed', 'error'); }
-    POA.ctx.poa = (await poaPost('start', { month: POA.month })).poa; POA.step = 5; POA.tab = 'overview';
+  poaWhenSaved(() => poaRun('Checking your approvals…', async () => {
+    if ((await poaStoreInputs()).length) { POA.step = 4; document.getElementById('page-poa').scrollTop = 0; return showToast('A few things are still needed', 'error'); }
+    if (poaLeft().length) return showToast('Approve every part first', 'error');
+    POA.ctx.poa = (await poaPost('start', { month: POA.month })).poa; POA.step = 6; POA.tab = 'overview';
     await poaWrite(poaParts(POA.ctx.poa));
-  });
+  }));
 }
 async function poaWrite(parts, rewrite = false) {
   const names = t => t.map(x => x === 'overview' ? 'Overview' : POA.ctx.poa.tabs[x].label).join(' and ');
@@ -344,7 +466,7 @@ function poaRewrite() {
 }
 function poaPlanView() {
   const c = POA.ctx, p = c.poa;
-  if (!p) return `<div class="card"><h3>No plan for ${poaMon(POA.month)} yet</h3><p class="hint">Fill the monthly inputs, then generate it. Earlier plans are in History.</p><button class="btn primary" onclick="poaGo(4)">Go to monthly inputs</button></div>`;
+  if (!p) return `<div class="card"><h3>No plan for ${poaMon(POA.month)} yet</h3><p class="hint">Fill the monthly inputs and approve what the plan is built from. Earlier plans are in History.</p><button class="btn primary" onclick="poaGo(4)">Go to monthly inputs</button></div>`;
   const left = p.old || p.v < 2 ? [] : ['overview', ...Object.keys(p.tabs)].filter(t => !p.done.includes(t)), flags = Object.values(p.rows).flat().concat(p.overview.sheet || []).filter(r => r._flag).length;
   const tabs = [['overview', 'Overview'], ...Object.entries(p.tabs).map(([k, v]) => [k, v.label]), ['lists', 'Dropdown options']];
   const off = p.month.slice(0, 7) !== POA.month;
@@ -436,5 +558,5 @@ async function poaHistory() {
 async function poaOpen(id) {
   if (!POA.ctx || POA.dirty.poa && !confirm('The open plan has changes that are not saved. Leave without saving?')) return;
   document.getElementById('poa-hist')?.remove();
-  poaRun('Opening…', async () => { POA.ctx.poa = (await api('/api/poa?action=load&id=' + id)).poa; delete POA.dirty.poa; POA.step = 5; POA.tab = 'overview'; });
+  poaRun('Opening…', async () => { POA.ctx.poa = (await api('/api/poa?action=load&id=' + id)).poa; delete POA.dirty.poa; POA.step = 6; POA.tab = 'overview'; });
 }

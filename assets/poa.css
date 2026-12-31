@@ -81,3 +81,4 @@
 .poa-seen{display:block;padding:0 10px 9px;font-size:12px;color:#6B3A00}.poa-seen.ok{color:var(--green)}
 @media(max-width:768px){.poa-ang .hd{grid-template-columns:1fr}.poa-ov th{width:120px}}
 .poa-t.grp textarea{field-sizing:content;max-height:none}
+.poa-t.rev{width:100%}.poa-t.rev textarea{min-height:62px}.poa-t.rev td.long textarea{min-height:62px}.poa-t.rev select{white-space:normal}.poa-t.rev td.wide{width:75%}

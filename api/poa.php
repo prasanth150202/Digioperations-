@@ -1,9 +1,10 @@
 <?php
-// Monthly plan of action. Order of work: brand profile → products and personas → monthly inputs → plan.
+// Monthly plan of action. Order of work: brand profile → products and personas → monthly inputs → approvals → plan.
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/ai.php';
 require_once __DIR__ . '/poa_lib.php';
 require_once __DIR__ . '/poa_data.php';
+require_once __DIR__ . '/poa_review.php';
 
 $user   = requireAuth();
 $method = $_SERVER['REQUEST_METHOD'];
@@ -68,6 +69,12 @@ function poaBudgetMonth(string $brandId, string $month): ?array {
     foreach (dbAll('SELECT * FROM budget_days WHERE month_id=?', [$b['id']]) as $d) { $t = budgetDayTotals($d, $cfg); $sales += (float)$t['sales']; $spend += (float)$t['spend']; }
     return ['revenue' => (float)$b['revenue_target'], 'roas' => (float)$b['overall_roas'], 'sales' => round($sales), 'spend' => round($spend), 'actual_roas' => $spend > 0 ? round($sales / $spend, 2) : null];
 }
+/** Saved inputs, this month's products and what was approved: all a plan is built from. */
+function poaBasis(string $brandId, string $month): array {
+    $row = dbGet('SELECT inputs_json FROM poa_inputs WHERE brand_id=? AND poa_month=?', [$brandId, $month]);
+    $in = poaCleanInputs(json_decode($row['inputs_json'] ?? '{}', true) ?: []);
+    return [$in, poaChosen($in, poaProducts($brandId)), poaReviewLoad($brandId, $month)];
+}
 function poaPrevMonth(string $m): string { return date('Y-m', strtotime("$m-01 -1 month")); }
 
 /** A saved POA the way the screen reads it. */
@@ -111,6 +118,7 @@ if ($method === 'GET' && $action === 'context') {
         // A new month starts with last month's team only; targets and offers are entered fresh.
         'last_team' => $last ? (json_decode($last['inputs_json'], true)['team'] ?? []) : [],
         'budget' => poaBudgetMonth($brand['id'], $month), 'previous' => poaBudgetMonth($brand['id'], poaPrevMonth($month)),
+        'review' => (function () use ($brand, $month) { [$i, $ch, $r] = poaBasis($brand['id'], $month); return poaReviewOut($r, $i, $month, $ch, pdLoad($brand['id'])); })(),
         'data' => poaDataOut($brand, $in ? json_decode($in['inputs_json'], true) : null), 'languages' => POA_LANGS, 'dropdowns' => getPoaDropdowns($brand['id']), 'poa' => $poa ? poaOut($poa) : null, 'tokens_month' => ['in' => (int)$u['i'], 'out' => (int)$u['o']],
         'can_shopify' => $user['role'] === 'superadmin' || in_array('pricing', (array)$user['pages'], true)]);
 }
@@ -251,24 +259,64 @@ if ($method === 'POST' && $action === 'save_inputs') {
     $brand = poaBrand($user, bodyGet('brand_id')); $month = poaMonth(bodyGet('month')); $in = poaCleanInputs((array)bodyGet('inputs', []));
     dbRun('INSERT INTO poa_inputs (brand_id,poa_month,inputs_json,updated_by) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE inputs_json=VALUES(inputs_json),updated_by=VALUES(updated_by)', [$brand['id'], $month, json_encode($in, JSON_UNESCAPED_UNICODE), $who]);
     [$profile, $status] = poaProfile($brand['id']);
-    json_out(['ok' => true, 'inputs' => $in, 'missing' => poaMissing($profile, $status, $in, poaChosen($in, poaProducts($brand['id'])))]);
+    [$in, $chosen, $r] = poaBasis($brand['id'], $month);
+    json_out(['ok' => true, 'inputs' => $in, 'missing' => poaMissing($profile, $status, $in, $chosen), 'review' => poaReviewOut($r, $in, $month, $chosen, pdLoad($brand['id']))]);
 }
 
-// ── Step 5: the plan ─────────────────────────────────────────
+// ── Step 5: approvals ────────────────────────────────────────
+// AI suggests, a person corrects and approves. Suggesting a part again takes its approval away.
+if ($method === 'POST' && $action === 'draft_review') {
+    set_time_limit(240);
+    $brand = poaBrand($user, bodyGet('brand_id')); $month = poaMonth(bodyGet('month')); [$in, $chosen, $r] = poaBasis($brand['id'], $month); [$profile, $status] = poaProfile($brand['id']);
+    if ($miss = poaMissing($profile, $status, $in, $chosen)) json_err('Before suggesting: ' . implode('. ', $miss) . '.');
+    $want = array_values(array_diff(array_intersect(array_keys(POA_REVIEW), (array)bodyGet('parts', [])), ['languages']));
+    if (!$want) json_err('Nothing to suggest');
+    $made = in_array('creatives', $want, true);
+    if ($made) { $want = ['creatives']; $gap = array_diff_key(poaReviewGaps($r, $in, $month, $chosen), ['creatives' => 1, 'problems' => 1]); if ($gap) json_err('Before the creatives: ' . implode('. ', $gap) . '.'); }
+    $saved = pdLoad($brand['id']); $data = array_diff_key(pdFacts($saved), ['website_pages' => 1, 'google_searches' => 1]); $keep = [];
+    foreach (array_diff_key(POA_REVIEW, array_flip($want), ['creatives' => 1]) as $p => $_) if (isset($r['ok'][$p])) $keep[$p] = $r[$p];
+    $facts = array_filter(['brand' => $brand['name'], 'month' => date('F Y', strtotime("$month-01")), 'profile' => array_filter(array_diff_key($profile, array_flip(['tabs', 'extra', 'colour']))), 'products' => array_map(fn($c) => array_filter(array_diff_key($c, ['status' => 1])), $chosen),
+        'targets' => array_filter($in['targets']), 'budgets_in_rupees' => $in['budgets'], 'month_goal' => $in['goal'], 'offer' => $in['offer'], 'discount_limit' => $in['discount_cap'], 'problems_the_team_noted' => $in['problems'], 'fixes_wanted' => $in['fixes'], 'notes' => $in['notes'],
+        'calendar' => poaCalendar($month), 'orders_by_language' => array_map(fn($x) => "$x%", pdLanguages($saved)), 'already_approved' => $keep, 'angles' => $made ? $r['angles'] : null, 'languages' => $made ? $r['languages'] : null, 'data' => $data, 'what_the_target_needs' => pdReality($saved, $in['targets']['revenue'], array_sum($in['budgets']['ads']))]);
+    $d = poaAsk('Suggest: ' . implode(', ', $want), POA_SYSTEM, poaReviewPrompt($facts, $want, $in['angles']), $made ? 1000 + 700 * count($r['angles']) : 3500, $brand['id'], null, $who);
+    // Another part may have been approved while the AI was working, so read again and change only these.
+    $r = poaReviewLoad($brand['id'], $month);
+    foreach ($want as $p) {
+        if (!array_key_exists($p, $d) || !is_array($d[$p])) json_err('The AI left out the ' . POA_REVIEW[$p] . ', so nothing was changed. Try again.', 422);
+        $r[$p] = poaReviewClean($p, $d[$p], $r, $month); unset($r['ok'][$p]);
+    }
+    poaReviewStore($brand['id'], $month, $r);
+    json_out(['ok' => true, 'review' => poaReviewOut($r, $in, $month, $chosen, $saved), 'usage' => aiUsage()]);
+}
+
+if ($method === 'POST' && $action === 'approve_review') {
+    $brand = poaBrand($user, bodyGet('brand_id')); $month = poaMonth(bodyGet('month')); $p = (string)bodyGet('part', ''); [$in, $chosen, $r] = poaBasis($brand['id'], $month);
+    if (!isset(POA_REVIEW[$p])) json_err('Nothing to approve');
+    if ($p === 'creatives' && ($gap = array_diff_key(poaReviewGaps($r, $in, $month, $chosen), ['creatives' => 1, 'problems' => 1]))) json_err('Before the creatives: ' . implode('. ', $gap) . '.');
+    $r[$p] = poaReviewClean($p, bodyGet('value', []), $r, $month);
+    if (($bad = poaReviewFault($p, $r, $month, $chosen)) !== '') json_err($bad);
+    $r['ok'][$p] = ['by' => $who, 'at' => time(), 'basis' => poaReviewBasis($p, $r, $in)];
+    poaReviewStore($brand['id'], $month, $r);
+    auditLog($user['id'], $who, 'POA_APPROVED', "{$brand['name']} $month: " . POA_REVIEW[$p]);
+    json_out(['ok' => true, 'review' => poaReviewOut($r, $in, $month, $chosen, pdLoad($brand['id']))]);
+}
+
+// ── Step 6: the plan ─────────────────────────────────────────
 // start makes an empty plan from the saved inputs; generate then fills it a few tabs at a time, so
 // each request stays short and one that fails can be tried again on its own.
 if ($method === 'POST' && $action === 'start') {
     $brand = poaBrand($user, bodyGet('brand_id')); $month = poaMonth(bodyGet('month'));
-    $row = dbGet('SELECT inputs_json FROM poa_inputs WHERE brand_id=? AND poa_month=?', [$brand['id'], $month]);
-    $in = poaCleanInputs(json_decode($row['inputs_json'] ?? '{}', true) ?: []); [$profile, $status] = poaProfile($brand['id']);
-    $chosen = poaChosen($in, poaProducts($brand['id']));
-    if ($miss = poaMissing($profile, $status, $in, $chosen)) json_err('Before generating: ' . implode('. ', $miss) . '.');
+    [$in, $chosen, $review] = poaBasis($brand['id'], $month); [$profile, $status] = poaProfile($brand['id']);
+    if ($miss = array_merge(poaMissing($profile, $status, $in, $chosen), array_values(poaReviewGaps($review, $in, $month, $chosen)))) json_err('Before generating: ' . implode('. ', $miss) . '.');
+    // The plan is written from what was approved, not from the notes.
+    $in['languages'] = $review['languages']; $in['angles'] = count($review['angles']); $in['problems'] = poaReviewProblems($review);
     // The plan keeps the numbers it was built from, so it can be checked later.
     $saved = pdLoad($brand['id']); $ads = array_sum($in['budgets']['ads']); $real = pdReality($saved, $in['targets']['revenue'], $ads);
     $id = uuid4();
     $ov = ['sheet' => poaSheet($brand['name'], $month, $in, $chosen, $profile, $saved, $real), 'languages' => $in['languages']];
+    array_splice($ov['sheet'], 2, 0, array_merge([['k' => 'Monthly theme', 'v' => $review['theme']['name']]], $review['days'] ? [['k' => 'Special days', 'v' => implode("\n", array_map(fn($d) => date('j M', strtotime($d['date'])) . ": {$d['name']}", $review['days']))]] : []));
     dbRun("INSERT INTO poa_generations (id,brand_id,brand_name,poa_month,overview_json,communication_json,competitors_json,website_json,creative_json,retention_json,created_by,extra_json) VALUES (?,?,?,?,?,'[]','[]','[]','[]','[]',?,?)",
-        [$id, $brand['id'], $brand['name'], $month, json_encode($ov, JSON_UNESCAPED_UNICODE), $who ?: 'System', json_encode(['v' => POA_V, 'data' => pdFacts($saved), 'reality' => $real, 'competitors' => array_values(array_filter($saved['competitors']['data']['list'] ?? [], fn($c) => $c['ok'])), 'inputs' => $in, 'profile' => $profile, 'chosen' => $chosen, 'done' => []], JSON_UNESCAPED_UNICODE)]);
+        [$id, $brand['id'], $brand['name'], $month, json_encode($ov, JSON_UNESCAPED_UNICODE), $who ?: 'System', json_encode(['v' => POA_V, 'data' => pdFacts($saved), 'reality' => $real, 'competitors' => array_values(array_filter($saved['competitors']['data']['list'] ?? [], fn($c) => $c['ok'])), 'inputs' => $in, 'profile' => $profile, 'chosen' => $chosen, 'review' => $review, 'done' => []], JSON_UNESCAPED_UNICODE)]);
     auditLog($user['id'], $who, 'POA_CREATED', $brand['name'] . ' ' . $month);
     json_out(['ok' => true, 'poa' => poaOut(dbGet('SELECT * FROM poa_generations WHERE id=?', [$id]))]);
 }
@@ -292,6 +340,10 @@ if ($method === 'POST' && $action === 'generate') {
         'messages_already_planned' => in_array('communication', $want, true) ? null : $short($p['communication_json'], ['item', 'who', 'problem', 'message', 'donts']),
         'languages' => $in['languages'], 'data' => in_array('website', $want, true) ? $extra['data'] : array_diff_key($extra['data'], ['website_pages' => 1, 'website_faults' => 1]), 'what_the_target_needs' => $extra['reality'], 'competitors_checked' => array_map(fn($c) => array_filter(array_diff_key($c, ['ok' => 1])), $extra['competitors']),
     ]);
+    if ($rev = $extra['review'] ?? null) {
+        $facts['current_problems'] = $rev['problems']; $facts['monthly_theme'] = $rev['theme']; if ($rev['days']) $facts['special_days'] = $rev['days'];
+        unset($facts['data']['findings'], $facts['problems_seen']);
+    }
     $rewrite = [];
     if (!empty(body()['rewrite'])) foreach ($want as $t) if ($t !== 'overview') $rewrite[$t] = json_decode($p[$t . '_json'], true) ?: [];
     // Creative is written one angle at a time, so every script gets the AI's full attention and no answer is cut short.
@@ -302,6 +354,14 @@ if ($method === 'POST' && $action === 'generate') {
         if ($rewrite) $rewrite = isset($sets[$at - 1]) ? ['creative' => $sets[$at - 1]] : [];
         $facts['product_for_this_angle'] = $sets[$at - 1][0]['product'] ?? $extra['chosen'][($at - 1) % count($extra['chosen'])]['name'];
         $facts['angles_already_written'] = array_map(fn($x) => ['product' => $x[0]['product'], 'angle' => $x[0]['angle'], 'hooks' => array_column($x, 'hook')], array_values(array_diff_key($sets, [$at - 1 => 1])));
+        if ($rev) {   // the approved angle; one already in the plan keeps the name the team gave it there
+            $key = fn($x) => $x['product'] . '|' . $x['angle']; $have = isset($sets[$at - 1]) ? $key($sets[$at - 1][0]) : null; $done = array_map(fn($x) => $key($x[0]), $sets); $n = null;
+            foreach ($rev['angles'] as $i => $a) if ($have !== null ? $key($a) === $have : !in_array($key($a), $done, true)) { $n = $i; break; }
+            $n ??= min($at, count($rev['angles'])) - 1; $a = $rev['angles'][$n];
+            if ($have !== null) $a = ['product' => $sets[$at - 1][0]['product'], 'angle' => $sets[$at - 1][0]['angle']] + $a;
+            $facts['product_for_this_angle'] = $a['product']; $facts['approved_angle'] = array_filter($a);
+            $facts['approved_pieces'] = array_map(fn($c) => array_diff_key($c, ['n' => 1]), array_values(array_filter($rev['creatives'], fn($c) => $c['n'] === $n + 1)));
+        }
     } elseif (in_array('creative', $want, true)) json_err('Creative is written on its own');
     $d = poaAsk(($rewrite ? 'Rewrite: ' : 'Plan: ') . implode(', ', $want), POA_SYSTEM, poaPlanPrompt($facts, $want, $tabs, getPoaDropdowns($p['brand_id']), $at, $in['budgets'], $rewrite), $at ? 7000 : 2000 + 700 * max(3, count($extra['chosen'])) * count($want), $p['brand_id'], $p['id'], $who);
     $new = [];
@@ -314,7 +374,9 @@ if ($method === 'POST' && $action === 'generate') {
         $new['creative'] = array_map(fn($r) => ['product' => $new['creative'][0]['product'], 'angle' => $new['creative'][0]['angle']] + $r, array_slice($new['creative'], 0, 6));
         $frames = array_merge(array_keys(POA_VIDEO_FRAMES), array_keys(POA_IMAGE_FRAMES));
         foreach ($new['creative'] as $i => &$r) {
-            $r['type'] = POA_PIECES[$i]; $r['product'] = $facts['product_for_this_angle']; $r['hook'] = preg_replace('/^\s*\d+\s*(?:-|–|to)\s*\d+\s*s\s*:\s*/i', '', $r['hook']);
+            $r['type'] = POA_PIECES[$i]; $r['product'] = $facts['product_for_this_angle'];
+            if ($rev) { $r['angle'] = $facts['approved_angle']['angle']; $r['language'] = $facts['approved_pieces'][$i]['language'] ?? $r['language']; }
+            $r['hook'] = preg_replace('/^\s*\d+\s*(?:-|–|to)\s*\d+\s*s\s*:\s*/i', '', $r['hook']);
             foreach ($frames as $f) if (strcasecmp($f, trim($r['framework'])) === 0) $r['framework'] = $f;
         }
         unset($r);
