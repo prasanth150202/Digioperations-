@@ -93,7 +93,7 @@ function poaSheet(string $brand, string $month, array $in, array $chosen, array 
     $b = $in['budgets']; $on = array_filter($b['ads'], fn($v) => $v > 0); $total = array_sum($on) + $b['ugc'] + $b['influencer'] + $b['shipping']; $o = []; $add = function (string $k, string $v) use (&$o) { $o[] = ['k' => $k, 'v' => $v]; };
     $add('Account name', $brand); $add('Month', date('F Y', strtotime(substr($month, 0, 7) . '-01'))); if ($in['goal'] !== '') $add('Goal', $in['goal']);
     $add('Sales target', pdRs($in['targets']['revenue'])); $add('ROAS target', $in['targets']['roas'] . 'x');
-    if (!empty($real['likely'])) $add("Likely sales at today's return", pdRs(min($real['likely'], $in['targets']['revenue'])));
+    if (!empty($real['likely'])) $add('Realistic sales', pdRs(min($real['likely'], $in['targets']['revenue'])) . " at today's {$real['roas']}x");
     $add('Total budget', pdRs($total)); foreach ($on as $c => $v) $add("Ad spend: $c", pdRs($v));
     if ($profile['tabs']['ugc'] ?? true) $add('UGC budget', pdRs($b['ugc'])); if ($profile['tabs']['influencer'] ?? true) $add('Influencer budget', pdRs($b['influencer'])); if ($b['shipping'] > 0) $add('Product and shipping', pdRs($b['shipping']));
     $add('Channels', implode(', ', array_keys($on))); $add('Products', implode("\n", array_map(fn($c) => "{$c['name']} ({$c['role']})", $chosen))); if ($in['offer'] !== '') $add('Offer', $in['offer']);
@@ -212,13 +212,16 @@ function poaMissing(?array $profile, string $profileStatus, array $inputs, array
     return $m;
 }
 
+/** Rows of one tab. Channel tabs live in extra_json, because the table has a column only for the fixed tabs. */
+function poaTabRows(array $p, ?array $extra, string $t): array { return str_starts_with($t, 'ch_') ? ($extra['ch'][$t] ?? []) : (json_decode($p[$t . '_json'] ?: '[]', true) ?: []); }
 /** Tabs this brand uses, with its own extra columns: tab => ['label', 'cols' => key => [heading, type, by]] */
-function poaTabs(?array $profile, int $v = 1): array {
+function poaTabs(?array $profile, int $v = 1, ?array $review = null): array {
     $out = [];
     foreach ($v >= 2 ? POA_TABS2 : POA_TABS as $t => [$label, $cols]) {
         if ($profile && isset($profile['tabs'][$t]) && !$profile['tabs'][$t]) continue;
         if ($v < 2) { foreach ($profile['extra'][$t] ?? [] as $h) $cols['x:' . $h] = [$h, 'long']; $cols['basis'] = POA_BASIS; }
         $out[$t] = ['label' => $label, 'cols' => $cols];
+        if ($t === 'creative') $out += poaChannelTabs($review);
     }
     return $out;
 }
@@ -383,6 +386,11 @@ function poaPlanPrompt(array $facts, array $want, array $tabs, array $dropdowns,
         }
         $row = [];
         foreach ($tabs[$t]['cols'] as $k => $c) if (($c[2] ?? '') !== 'team') $row[$k] = $say[$k] ?? (isset($dropdowns[$c[1]]) ? 'one of: ' . implode(' | ', array_slice($dropdowns[$c[1]], 0, 20)) : $c[0]);
+        if (str_starts_with($t, 'ch_')) {
+            $row = ['campaign' => 'a short name the media buyer will use', 'who' => 'product and buyer, in 15 words or fewer', 'budget' => 'whole rupees, digits only', 'runs' => 'which approved angles or pieces, campaigns or search words run here, in 25 words or fewer', 'goal' => 'one number to reach, in 12 words or fewer', 'rule' => 'when to stop, and when to add money, in 25 words or fewer'];
+            $rules[] = "$t is the plan for {$tabs[$t]['channel']}: 2 to 4 campaigns whose budgets add up to exactly " . pdRs($tabs[$t]['total']) . '. Follow its job and rule in facts.channel_budgets. Few campaigns with enough money each; never many small ones. Name the angles from facts.approved_angles that run in each. Thresholds come only from facts.limits and the figures in facts.data; do not make up others.'
+                . (stripos($t, 'meta') !== false ? ' Keep one campaign for the best past campaigns in facts.data.meta_campaigns, by name, one for testing the new creatives, and a small one for people who visited but did not buy.' : '') . (stripos($t, 'google') !== false ? ' Put searches for the brand name in their own campaign with at most 15 percent, because those buyers come anyway. The rest goes to people searching for this kind of product. Give the search words in runs.' : '');
+        }
         if ($t === 'communication') $row['item'] = 'Brand, or the exact product name';
         if ($t === 'retention') $row['message'] = 'the full message, ready to send, 35 words or fewer, naming the product and one helpful detail';
         if ($t === 'creative') $row = ['angle' => 'short name: the reason to buy it tests', 'type' => 'one of: ' . implode(' | ', POA_PIECES), 'framework' => 'the exact name of one framework from the rules', 'language' => 'one of: ' . $lang, 'hook' => 'video: the first spoken line. image: the headline', 'script' => 'video: every spoken line with its seconds. image: Small line and Button', 'idea' => 'video: what we see, with the same seconds. image: the picture'] + $row;

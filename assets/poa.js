@@ -96,7 +96,7 @@ document.addEventListener('input', e => {
   if (!p || !el.closest('#page-poa') || !POA.ctx) return;
   const k = poaPath(p), last = k.pop(), o = k.reduce((a, x) => a[x] ??= {}, POA.ctx);
   o[last] = el.type === 'checkbox' ? el.checked : el.dataset.num ? Number(el.value.replace(/[^\d.]/g, '')) || 0 : el.dataset.list ? el.value.split(',').map(s => s.trim()).filter(Boolean) : el.value;
-  if (k[0] === 'review') { poaTouch(k[1]); return; }
+  if (k[0] === 'review') { poaTouch(k[1]); const t = k[1] === 'channels' && document.getElementById('poa-chsum'); if (t) t.innerHTML = poaChSum(); return; }
   POA.dirty[k[0] || last] = 1;
   if (k[0] === 'products') POA.dirty['product' + k[1]] = 1;
   const s = document.getElementById('poa-state'); if (s) s.textContent = 'Changes not saved';
@@ -314,7 +314,7 @@ function poaInputsView() {
   return poaGuide('Fill the parts below for this month. Next, you approve what the plan is built from. Fields marked * are needed.') + `${POA.missing?.length ? `<div class="poa-note warn"><b>Before generating:</b><ul>${POA.missing.map(m => `<li>${poaH(m)}</li>`).join('')}</ul></div>` : ''}
     <div class="card"><h3>1. Targets for ${poaMon(POA.month)}</h3><p class="hint">${c.budget?.revenue ? 'Started from the Budget Tracker.' : 'The Budget Tracker has no target for this month, so enter it here.'}${pv ? ` Last month: sales ${poaRs(pv.sales)}, ad spend ${poaRs(pv.spend)}${pv.actual_roas ? `, ROAS ${pv.actual_roas}x` : ''}.` : ''}</p>
       <div class="poa-grid s">${poaField('inputs.targets.revenue', 'Revenue (₹)', { type: 'num', need: 1 })}${poaField('inputs.targets.roas', 'ROAS', { type: 'num', need: 1 })}${poaField('inputs.targets.cpa', 'Cost per order (₹)', { type: 'num' })}${poaField('inputs.targets.aov', 'Average order value (₹)', { type: 'num' })}${poaField('inputs.goal', 'Goal this month', { options: POA_GOALS })}</div></div>
-    <div class="card"><h3>2. Budgets</h3><p class="hint">Ad spend by channel comes from the channels in the brand profile. Creator budgets are separate from ad spend.</p>
+    <div class="card"><h3>2. Budgets</h3><p class="hint">Only the total ad spend is fixed here. You approve how it is shared between channels in the next step. Creator budgets are separate from ad spend.</p>
       <div class="poa-grid s">${Object.keys(i.budgets.ads).map(ch => poaField(`inputs.budgets.ads[${ch}]`, `Ads: ${ch} (₹)`, { type: 'num' })).join('') || '<p>Add ad channels in the brand profile first.</p>'}${tabs.ugc ? poaField('inputs.budgets.ugc', 'UGC creator fees (₹)', { type: 'num' }) : ''}${tabs.influencer ? poaField('inputs.budgets.influencer', 'Influencer fees (₹)', { type: 'num' }) : ''}${tabs.ugc || tabs.influencer ? poaField('inputs.budgets.shipping', 'Product and shipping (₹)', { type: 'num' }) : ''}</div>
       <div id="poa-totals" style="margin-top:14px">${poaTotals()}</div></div>
     <div class="card"><h3>3. Products this month</h3><p class="hint">You don't need to test everything. Choose a few and leave the rest on Skip. No persona ticked means all of that product's personas.</p>
@@ -347,6 +347,7 @@ function poaSaveInputs() { poaRun('Saving…', async () => { await poaStoreInput
 
 // ── Step 5: approvals ────────────────────────────────────────
 const POA_PARTS = [['problems', 'Current problems', 'The plan works on these and nothing else. Biggest effect on sales first.'], ['languages', 'Languages', 'Choose only what you can make well.'], ['theme', 'Monthly theme', 'One idea that joins the whole month.'],
+  ['channels', 'Channels and budget', 'Most money stays on the channel that works; others get a small test. Each ad channel gets its own tab in the plan. WhatsApp and email stay in Retention.'],
   ['days', 'Special days', 'Only days that suit this brand and the places its orders come from. It is fine to have none.'], ['angles', 'Angles', 'Each one is a reason to buy, and gets 6 creatives. Link a day only when it helps this buyer.'], ['creatives', 'Creatives', 'What will be made for each angle. Full scripts are written after you approve.']];
 const poaHasReview = r => !!(r.problems.length || r.angles.length || r.theme.name);
 const poaIsOk = k => !!POA.ctx.review.ok[k] && !POA.dirty['review_' + k];
@@ -368,7 +369,7 @@ function poaToApprove() {
   poaWhenSaved(() => poaRun('Checking your inputs…', async () => {
     if ((await poaStoreInputs()).length) { document.getElementById('page-poa').scrollTop = 0; return showToast('A few things are still needed', 'error'); }
     POA.step = 5; document.getElementById('page-poa').scrollTop = 0;
-    if (!poaHasReview(POA.ctx.review)) await poaDraftParts(['problems', 'theme', 'days', 'angles']);
+    if (!poaHasReview(POA.ctx.review)) await poaDraftParts(['problems', 'theme', 'channels', 'days', 'angles']);
   }));
 }
 async function poaDraftParts(parts) {
@@ -382,10 +383,22 @@ function poaSuggest(k) {
   poaRun('Suggesting…', () => poaDraftParts([k]));
 }
 function poaApprove(k) { poaRun('Saving your approval…', async () => { poaTakeReview((await poaPost('approve_review', { month: POA.month, part: k, value: POA.ctx.review[k] })).review, [k]); showToast(POA_PARTS.find(x => x[0] === k)[1] + ' approved'); }); }
-function poaRevAdd(k) { POA.ctx.review[k].push({ problems: { title: '', number: '', fix: '' }, days: { name: '', date: '', why: '', campaign: '' }, angles: { product: '', persona: '', angle: '', day: '', reason: '' } }[k]); poaTouch(k, true); }
+function poaRevAdd(k) { POA.ctx.review[k].push({ problems: { title: '', number: '', fix: '' }, channels: { name: '', budget: 0, job: '', rule: '' }, days: { name: '', date: '', why: '', campaign: '' }, angles: { product: '', persona: '', angle: '', day: '', reason: '' } }[k]); poaTouch(k, true); }
 function poaRevDel(k, i) { POA.ctx.review[k].splice(i, 1); poaTouch(k, true); }
 function poaRevDay(i) { const d = POA.ctx.review.calendar[i]; POA.ctx.review.days.push({ name: d.name, date: d.date, check: d.check, why: '', campaign: '' }); poaTouch('days', true); }
 function poaRevLang(l, on) { const r = POA.ctx.review; r.languages = r.languages.filter(x => x !== l).concat(on ? [l] : []); poaTouch('languages', true); }
+/** How far the channel budgets are from the ad spend, kept right while typing. */
+function poaChSum() {
+  const have = POA.ctx.review.channels.reduce((a, c) => a + (Number(c.budget) || 0), 0), all = poaSum(POA.ctx.inputs.budgets.ads), d = all - have;
+  return `Ad spend <b>${poaRs(all)}</b> · Shared out <b>${poaRs(have)}</b>${d ? ` · <b>${poaRs(Math.abs(d))} ${d > 0 ? 'still to share' : 'too much'}</b>` : ' · Adds up'}`;
+}
+function poaMoneyNote() {
+  const m = POA.ctx.review.money || {}, l = [];
+  if (m.extra_return) l.push(`Last month's extra ${poaRs(m.extra_spend)} of ads brought ${poaRs(m.extra_sales)} more sales: <b>${m.extra_return}x</b>.${m.most_an_order_may_cost ? ` A new channel does as well when an order costs under <b>${poaRs(m.most_an_order_may_cost)}</b>.` : ''}`);
+  if (m.break_even_return) l.push(`Break-even return from product cost: <b>${m.break_even_return}x</b>, before delivery, returns and fees.`);
+  if (m.cost_missing?.length) l.push(`Add the cost in Products to see the break-even return: ${m.cost_missing.map(poaH).join(', ')}.`);
+  return l.length ? `<ul class="poa-site" style="margin-bottom:12px">${l.map(x => `<li>${x}</li>`).join('')}</ul>` : '';
+}
 /** Things in the inputs that do not fit each other or the data. They never stop the plan. */
 function poaChecks() {
   const c = POA.ctx, i = c.inputs, t = i.targets, r = c.data.reality, ads = poaSum(i.budgets.ads), w = [], on = i.products.filter(p => p.role !== 'Skip'), name = p => c.products.find(x => x.id === p.id)?.name || '';
@@ -412,6 +425,8 @@ function poaApproveView() {
     problems: () => tab(['Problem', 'Number that shows it', 'What we do', ''], r.problems.map((x, i) => `<tr${x._flag ? ' class="flag"' : ''}><td class="long">${T('problems', i, 'title', 'Problem')}</td><td class="long">${T('problems', i, 'number', 'Number')}</td><td class="long">${T('problems', i, 'fix', 'What we do')}</td>${X('problems', i)}</tr>${x._flag ? `<tr class="why"><td colspan="4">${poaH(x._flag)}. Check it before you approve.</td></tr>` : ''}`)) + `<div class="poa-acts">${add('problems', 'Add a problem')}</div>`,
     languages: () => `<p class="hint">${Object.keys(lg).length ? `Orders in the last 8 weeks came from states where people mainly speak ${Object.entries(lg).map(([k, n]) => `${k} (${n}%)`).join(', ')}.` : 'There is no order data by state yet.'}</p>${c.languages.map(l => `<label class="poa-chk"><input type="checkbox" onchange="poaRevLang('${l}',this.checked)"${r.languages.includes(l) ? ' checked' : ''}>${l}${lg[l] ? ` <b class="poa-imp">${lg[l]}%</b>` : ''}</label>`).join('')}`,
     theme: () => `<div class="poa-grid">${poaField('review.theme.name', 'Theme', { long: 1 })}${poaField('review.theme.why', 'Why this theme', { long: 1 })}</div>`,
+    channels: () => poaMoneyNote() + tab(['Channel', 'Budget (₹)', 'Used for', 'Stop or scale rule', ''], r.channels.map((x, i) => `<tr><td>${T('channels', i, 'name', 'Channel', 1)}</td><td><input data-num="1" inputmode="decimal" data-p="review.channels.${i}.budget" aria-label="Budget, row ${i + 1}" value="${x.budget || ''}"></td><td class="long">${T('channels', i, 'job', 'Used for')}</td><td class="long">${T('channels', i, 'rule', 'Rule')}</td>${X('channels', i)}</tr>`))
+      + `<div class="poa-note" id="poa-chsum" style="margin:12px 0 0">${poaChSum()}</div><div class="poa-acts">${r.channels.length < 5 ? add('channels', 'Add a channel') : ''}</div>`,
     days: () => tab(['Day', 'Date', 'Why it suits this brand', 'What we run', ''], r.days.map((x, i) => `<tr><td>${T('days', i, 'name', 'Day', 1)}</td><td><input type="date" data-p="review.days.${i}.date" aria-label="Date, row ${i + 1}" value="${poaH(x.date)}">${x.check ? '<span class="poa-seen">Check this date</span>' : ''}</td><td class="long">${T('days', i, 'why', 'Why')}</td><td class="long">${T('days', i, 'campaign', 'What we run')}</td>${X('days', i)}</tr>`))
       + `<div class="poa-acts">${r.calendar.map((d, i) => r.days.some(x => x.name === d.name) ? '' : `<button class="btn sm" onclick="poaRevDay(${i})">Add ${poaH(d.name)}, ${new Date(d.date + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</button>`).join('')}${add('days', 'Add another day')}</div>`,
     angles: () => tab(['Product', 'Persona', 'Angle', 'Special day', 'Why this angle', ''], r.angles.map((x, i) => { const p = prods.find(q => q.name === x.product), pick = on.find(q => q.id === p?.id)?.personas || [];
@@ -431,7 +446,7 @@ function poaApproveView() {
 
 // ── Step 6 ───────────────────────────────────────────────────
 /** Which tabs to ask for together. The first call writes the messages the others build on. */
-function poaParts(p) { const has = p.tabs, g = [['overview', 'communication'], ['creative'], ['website', 'retention', 'competitors']]; return g.map(x => x.filter(t => t === 'overview' || has[t])).filter(x => x.length); }
+function poaParts(p) { const has = p.tabs, g = [['overview', 'communication'], ['creative'], Object.keys(has).filter(t => t.startsWith('ch_')), ['website', 'retention', 'competitors']]; return g.map(x => x.filter(t => t === 'overview' || has[t])).filter(x => x.length); }
 function poaGenerate() {
   poaWhenSaved(() => poaRun('Checking your approvals…', async () => {
     if ((await poaStoreInputs()).length) { POA.step = 4; document.getElementById('page-poa').scrollTop = 0; return showToast('A few things are still needed', 'error'); }
